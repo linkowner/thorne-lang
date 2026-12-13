@@ -71,6 +71,20 @@ else()
     target_link_libraries(lang_core PUBLIC ${LLVM_LIBS})
 endif()
 
+# --- link LLD ---
+if(MINGW AND USE_MINGW_DIRECT_LLVM)
+    file(GLOB LLD_MINGW_LIBS "${MINGW_ROOT}/lib/liblld*.dll.a" "${MINGW_ROOT}/lib/liblld*.a")
+    if(LLD_MINGW_LIBS)
+        target_link_libraries(lang_core PUBLIC -Wl,--start-group ${LLD_MINGW_LIBS} -Wl,--end-group)
+    else()
+        message(WARNING "LLD libraries not found in ${MINGW_ROOT}/lib")
+    endif()
+else()
+    find_package(LLD REQUIRED CONFIG)
+    target_include_directories(lang_core PUBLIC ${LLD_INCLUDE_DIRS})
+    target_link_libraries(lang_core PUBLIC lldCOFF lldELF lldMachO lldCommon)
+endif()
+
 # --- executable ---
 add_executable(compilator main.cpp)
 target_link_libraries(compilator PRIVATE lang_core)

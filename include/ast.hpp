@@ -6,6 +6,7 @@
 #include <memory>
 #include <variant>
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <cassert>
@@ -39,6 +40,7 @@ struct TypeNode {
     TypeKind kind;
     std::string name;
     std::shared_ptr<const TypeNode> inner; // arrays, refs, ptrs
+    std::size_t array_size = 0;            // fixed-size arrays: [T; N]
 };
 using Type = std::shared_ptr<const TypeNode>;
 
@@ -59,9 +61,9 @@ inline Type make_ref(Type inner) {
     return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Ref, .inner = std::move(inner)});
 }
 // Arrays
-inline Type make_array(Type inner) {
+inline Type make_array(Type inner, std::size_t size = 0) {
     assert(inner && "array element type must be non-null");
-    return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Array, .inner = std::move(inner)});
+    return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Array, .inner = std::move(inner), .array_size = size});
 }
 // Custom
 inline Type make_custom(std::string name) {
@@ -72,7 +74,7 @@ inline Type make_custom(std::string name) {
 inline bool same_type(const Type& a, const Type& b) {
     if(a == b) return true;
     if(!a || !b) return false;
-    if(a->kind != b->kind || a->name != b->name) return false;
+    if(a->kind != b->kind || a->name != b->name || a->array_size != b->array_size) return false;
     return same_type(a->inner, b->inner);
 }
 
@@ -134,6 +136,52 @@ struct CallExpr : Expr {
           args(std::move(args)) {}
 };
 
+// [1, 2, 3]
+struct ArrayLiteralExpr : Expr {
+    std::vector<std::unique_ptr<Expr>> elements;
+
+    explicit ArrayLiteralExpr(std::vector<std::unique_ptr<Expr>> elements)
+        : elements(std::move(elements)) {}
+};
+
+// arr[i]
+struct IndexExpr : Expr {
+    std::unique_ptr<Expr> target;
+    std::unique_ptr<Expr> index;
+
+    explicit IndexExpr(std::unique_ptr<Expr> target, std::unique_ptr<Expr> index)
+        : target(std::move(target)),
+          index(std::move(index)) {}
+};
+
+// Point { x: 10, y: 20 }
+struct FieldInit {
+    std::string name;
+    std::unique_ptr<Expr> value;
+    SourceLocation loc;
+};
+
+struct StructInitExpr : Expr {
+    std::string struct_name;
+    std::vector<FieldInit> fields;
+
+    explicit StructInitExpr(std::string struct_name, std::vector<FieldInit> fields)
+        : struct_name(std::move(struct_name)),
+          fields(std::move(fields)) {}
+};
+
+// obj.member
+struct MemberExpr : Expr {
+    std::unique_ptr<Expr> object;
+    std::string member;
+    unsigned field_index = 0;
+    bool is_pointer_access = false;
+
+    explicit MemberExpr(std::unique_ptr<Expr> object, std::string member)
+        : object(std::move(object)),
+          member(std::move(member)) {}
+};
+
 // --- Statements ---
 struct ExprStmt : Stmt {
     std::unique_ptr<Expr> expr;
@@ -192,7 +240,6 @@ struct WhileStmt : Stmt {
           body(std::move(body)) {}
 };
 
-
 struct ForStmt : Stmt {
     std::string var_name;
     std::unique_ptr<Expr> start;
@@ -238,10 +285,26 @@ struct FuncDecl : Stmt {
           body(std::move(body)) {}
 };
 
+struct StructField {
+    std::string name;
+    Type type;
+    SourceLocation loc;
+};
+
+struct StructDecl : Stmt {
+    std::string name;
+    std::vector<StructField> fields;
+
+    explicit StructDecl(std::string name, std::vector<StructField> fields)
+        : name(std::move(name)),
+          fields(std::move(fields)) {}
+};
+
 // --- Program ---
 struct Program {
-    std::vector<ast::VarDecl> globals;
-    std::vector<ast::FuncDecl> functions;
+    std::vector<StructDecl> structs;
+    std::vector<VarDecl> globals;
+    std::vector<FuncDecl> functions;
 };
 
 }

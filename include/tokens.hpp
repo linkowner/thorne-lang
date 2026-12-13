@@ -8,7 +8,7 @@ namespace lang {
 
 enum class TokenType {
     // Keywords
-    Let, Const, Func,
+    Let, Const, Func, Struct,
 
     For, In,
     While, Loop,
@@ -45,7 +45,7 @@ enum class TokenType {
     AmpersandAmpersand, PipePipe,
 
     // Syntax
-    Semicolon, 
+    Semicolon, Colon,
     Dot, Comma,
     LParen, RParen,     // ()
     LBracket, RBracket, // []

@@ -73,6 +73,7 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         {"let",   TokenType::Let},
         {"const", TokenType::Const},
         {"func", TokenType::Func},
+        {"struct", TokenType::Struct},
 
         // Types
         {"void",  TokenType::Void},
@@ -161,13 +162,15 @@ Token Lexer::scan_token() {
             next();
             return make_token(TokenType::CharLiteral);
         }
-
-        case '.':
-            if(peek() == '.') {next(); return make_token(TokenType::DotDot); }
-            return make_token(TokenType::Dot);
         case ',': return make_token(TokenType::Comma);
         
-        case '=': return make_token(TokenType::Equal);
+        case '=':
+            if (peek() == '=') { next(); return make_token(TokenType::EqualEqual); }
+            return make_token(TokenType::Equal);
+
+        case '!':
+            if (peek() == '=') { next(); return make_token(TokenType::BangEqual); }
+            return make_token(TokenType::Bang);
         
         case '+': return make_token(TokenType::Plus);
         case '-': return make_token(TokenType::Minus);
@@ -175,7 +178,22 @@ Token Lexer::scan_token() {
         case '*': return make_token(TokenType::Star);
         case '/': return make_token(TokenType::Slash);
 
-        case '&': return make_token(TokenType::Ampersand);
+        case '<':
+            if (peek() == '=') { next(); return make_token(TokenType::LessEqual); }
+            return make_token(TokenType::Less);
+        case '>':
+            if (peek() == '=') { next(); return make_token(TokenType::GreaterEqual); }
+            return make_token(TokenType::Greater);
+        case '.':
+            if (peek() == '.') { next(); return make_token(TokenType::DotDot); }
+            return make_token(TokenType::Dot);
+        case '&':
+            if (peek() == '&') { next(); return make_token(TokenType::AmpersandAmpersand); }
+            return make_token(TokenType::Ampersand);
+        case '|':
+            if (peek() == '|') { next(); return make_token(TokenType::PipePipe); }
+            break;
+        
         case '%': return make_token(TokenType::Percent);
 
         case '(': return make_token(TokenType::LParen);
@@ -186,8 +204,8 @@ Token Lexer::scan_token() {
 
         case '{': return make_token(TokenType::LBrace);
         case '}': return make_token(TokenType::RBrace);
-
-        case '!': return make_token(TokenType::Bang);
+        
+        case ':': return make_token(TokenType::Colon);
         case ';': return make_token(TokenType::Semicolon);
 
         default:  return error_token(string("Unexpected character '") + c + "'");

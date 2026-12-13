@@ -1,60 +1,44 @@
 #include <iostream>
-
-#include <string>
 #include <string_view>
 
-#include "lexer.hpp"
-#include "parser.hpp"
-#include "semantic/type_checker.hpp"
-#include "codegen.hpp"
-
-using std::endl;
-using std::cout;
-using std::cerr;
-
-using std::string;
-using std::string_view;
+#include "diagnostics.hpp"
+#include "driver.hpp"
 
 int main(int argc, char** argv) {
-    string code = {
-R"(
-    let float a = 5.25;
-    
-    func add(int a, int b) int {
-        return a + b;
+    if (argc < 2) {
+        std::cerr << "Usage: compilator <file...> [-o <output>] [--emit-llvm] [-O0]\n";
+        return 1;
     }
 
-    // Hello!
-    func main() {
-        a = 5;
-        add(a, 5);
-        return;
+    lang::BuildOptions options;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg = argv[i];
+        if (arg == "-o" && i + 1 < argc) {
+            options.output_path = argv[++i];
+        } else if (arg == "--emit-llvm") {
+            options.emit_llvm = true;
+        } else if (arg == "-O0") {
+            options.optimize = false;
+        } else {
+            options.input_files.emplace_back(arg);
+        }
     }
-)"
-    };
-    
+
+    if (options.input_files.empty()) return 1;
+    if (options.output_path.empty()) {
+        #ifdef _WIN32
+        options.output_path = options.emit_llvm ? "out.ll" : "a.exe";
+        #else
+        options.output_path = options.emit_llvm ? "out.ll" : "a.out";
+        #endif
+    }
+
     lang::DiagnosticEngine diagnostics;
-    
-    lang::Lexer lexer(code, diagnostics);
-    auto tokens = lexer.tokenize();
+    lang::Driver driver(diagnostics);
 
-    lang::Parser parser(tokens, diagnostics);
-    auto parsed = parser.parse();
-
-    lang::TypeChecker typechecker(diagnostics);
-    typechecker.check(parsed);
-
-    lang::Codegen codegen;
-    codegen.generate(parsed);
-    codegen.print_ir(); 
-    
+    bool ok = driver.build(options);
     if (diagnostics.has_diagnostics()) {
         diagnostics.print_all();
     }
-
-    /*string_view command = argv[1];
-    if (command == "run") {
-        return 0;
-    }*/
-    return 0;
+    return ok ? 0 : 1;
 }

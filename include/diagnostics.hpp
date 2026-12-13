@@ -12,7 +12,7 @@
 namespace lang {
 
 enum class Severity { Error, Warning, Note };
-enum class Stage { Lexer, Parser, Semantic, Codegen };
+enum class Stage { Lexer, Parser, Semantic, Codegen, Linker };
 
 inline std::ostream& operator<<(std::ostream& os, Stage stage) {
     switch (stage) {
@@ -20,6 +20,7 @@ inline std::ostream& operator<<(std::ostream& os, Stage stage) {
         case Stage::Parser:     return os << "Parser";
         case Stage::Semantic:   return os << "Semantic";
         case Stage::Codegen:    return os << "Codegen";
+        case Stage::Linker:     return os << "Linker";
     }
     return os << "Unknown";
 }
@@ -54,8 +55,15 @@ public:
         });
     }
 
-    bool has_diagnostics() {
+    bool has_diagnostics() const {
         return !diagnostics.empty();
+    }
+
+    bool has_errors() const {
+        for (const auto& d : diagnostics) {
+            if (d.severity == Severity::Error) return true;
+        }
+        return false;
     }
 
     const std::vector<Diagnostic>& get_diagnostics() const {

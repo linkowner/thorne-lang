@@ -2,6 +2,7 @@
 #define TYPE_CHECKER_HPP
 
 #include <cstddef>
+#include <unordered_set>
 #include <string>
 
 #include "ast.hpp"
@@ -31,8 +32,10 @@ private:
 
     // --- Declarations & Statements ---
     void declare_func(const ast::FuncDecl& func);
+
     void check_func_decl(ast::FuncDecl& func);
     void check_var_decl(ast::VarDecl& decl);
+    void check_struct_decl(const ast::StructDecl& decl);
     void check_block(ast::BlockStmt& block, bool create_scope = true);
     void check_stmt(ast::Stmt& stmt);
     void check_assign(ast::AssignStmt& stmt);
@@ -42,6 +45,14 @@ private:
     void check_for(ast::ForStmt& stmt);
     void check_loop(ast::LoopStmt& stmt);
 
+    // --- Struct & Composite Helpers ---
+    bool is_valid_type(const ast::Type& type, SourceLocation loc);
+    bool is_lvalue(const ast::Expr& expr) const;
+    ast::Type check_array_literal(ast::ArrayLiteralExpr& expr, ast::Type expected_type);
+    ast::Type check_index(ast::IndexExpr& expr);
+    ast::Type check_struct_init(ast::StructInitExpr& expr);
+    ast::Type check_member(ast::MemberExpr& expr);
+
     // --- Expressions ---
     ast::Type check_expr(ast::Expr& expr, const ast::Type& expected = nullptr);
     ast::Type check_literal(ast::LiteralExpr& expr, const ast::Type& expected);
@@ -49,6 +60,7 @@ private:
     ast::Type check_unary(ast::UnaryExpr& expr);
     ast::Type check_binary(ast::BinaryExpr& expr);
     ast::Type check_call(ast::CallExpr& expr);
+
 public:
     explicit TypeChecker(DiagnosticEngine& diagnostics) 
         : diagnostics(diagnostics) {}

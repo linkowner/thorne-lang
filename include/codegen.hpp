@@ -12,39 +12,79 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Value.h>
 
+#include "diagnostics.hpp"
 #include "ast.hpp"
 
 namespace lang {
 
 class Codegen {
 private:
-    llvm::LLVMContext context;
+    llvm::LLVMContext& context;
+    DiagnosticEngine& diagnostics;
     std::unique_ptr<llvm::Module> module;
     llvm::IRBuilder<> builder;
 
     struct VarSlot {
         llvm::AllocaInst* alloca = nullptr;
         llvm::Type* type = nullptr;
+        bool is_ref = false;
+        llvm::Type* pointee_type = nullptr; // Underlying type when is_ref == true
     };
 
     std::vector<std::unordered_map<std::string, VarSlot>> locals;
     std::unordered_map<std::string, llvm::GlobalVariable*> globals;
+    std::unordered_map<std::string, llvm::StructType*> struct_types;
+    std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> struct_field_indices;
+    std::unordered_map<std::string, std::vector<bool>> func_ref_params;
     std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loop_stack; // {continue_bb, break_bb}
 
     // --- Scope & Type Helpers ---
-    
+    void enter_scope();
+    void exit_scope();
+    VarSlot* lookup_local(const std::string& name);
+    llvm::Type* to_llvm_type(const ast::Type& type);
+    llvm::AllocaInst* create_entry_alloca(llvm::Function* func, const std::string& name, llvm::Type* type);
+    llvm::Value* get_lvalue_ptr(const ast::Expr& expr);
+
     // --- Declarations & Statements ---
+    void declare_func(const ast::FuncDecl& func);
+    void gen_func(const ast::FuncDecl& func);
+    void gen_global(const ast::VarDecl& decl);
+    void gen_var_decl(const ast::VarDecl& decl);
+    void gen_block(const ast::BlockStmt& block, bool create_scope = true);
+    void gen_stmt(const ast::Stmt& stmt);
+    void gen_assign(const ast::AssignStmt& stmt);
+    void gen_return(const ast::ReturnStmt& stmt);
+    void gen_if(const ast::IfStmt& stmt);
+    void gen_while(const ast::WhileStmt& stmt);
+    void gen_for(const ast::ForStmt& stmt);
+    void gen_loop(const ast::LoopStmt& stmt);
 
     // --- Expressions ---
+    llvm::Value* gen_expr(const ast::Expr& expr);
+    llvm::Value* gen_expr_or_fallback(const ast::Expr& expr, llvm::Type* fallback_t);
+
+    llvm::Value* gen_literal(const ast::LiteralExpr& expr);
+    llvm::Value* gen_var(const ast::VarExpr& expr);
+    llvm::Value* gen_unary(const ast::UnaryExpr& expr);
+    llvm::Value* gen_binary(const ast::BinaryExpr& expr);
+    llvm::Value* gen_call(const ast::CallExpr& expr);
+    llvm::Value* gen_array_literal(const ast::ArrayLiteralExpr& expr);
+    llvm::Value* gen_index(const ast::IndexExpr& expr);
+    llvm::Value* gen_struct_init(const ast::StructInitExpr& expr);
+    llvm::Value* gen_member(const ast::MemberExpr& expr);
 
 public:
-    explicit Codegen(const std::string& module_name = "main_module")
-        : module(std::make_unique<llvm::Module>(module_name, context)),
+    explicit Codegen(llvm::LLVMContext& context, DiagnosticEngine& diagnostics, const std::string& module_name = "main_module")
+        : context(context),
+          diagnostics(diagnostics),
+          module(std::make_unique<llvm::Module>(module_name, context)),
           builder(context) {}
 
     void generate(const ast::Program& program);
     void print_ir() const;
     bool write_ir_to_file(const std::string& filename) const;
+    std::unique_ptr<llvm::Module> take_module() { return std::move(module); }
 };
 
 }

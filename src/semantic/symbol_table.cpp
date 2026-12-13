@@ -9,8 +9,8 @@ using std::move;
 
 namespace lang {
 
-void SymbolTable::enter_scope() {
-    scopes.emplace_back();
+void SymbolTable::enter_scope(bool is_function) {
+    scopes.push_back(Scope{.is_function_boundary = is_function});
 }
 
 void SymbolTable::exit_scope() {
@@ -25,10 +25,15 @@ bool SymbolTable::define_var(const string& name, VarSymbol symbol) {
     current.emplace(name, move(symbol));
     return true;
 }
-const VarSymbol* SymbolTable::lookup_var(const string& name) const {
-    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-        auto found = it->vars.find(string(name));
-        if (found != it->vars.end()) return &found->second;
+const VarSymbol* SymbolTable::lookup_var(const std::string& name) const {
+    for (std::size_t i = scopes.size(); i-- > 0;) {
+        auto found = scopes[i].vars.find(name);
+        if (found != scopes[i].vars.end()) return &found->second;
+        if (scopes[i].is_function_boundary) break;
+    }
+    if (scopes.size() > 1) {
+        auto found = scopes[0].vars.find(name);
+        if (found != scopes[0].vars.end()) return &found->second;
     }
     return nullptr;
 }

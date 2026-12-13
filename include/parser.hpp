@@ -76,6 +76,9 @@ private:
     // --- Expressions ---
     std::unique_ptr<ast::Expr> parse_expr();
 
+    std::unique_ptr<ast::Expr> parse_logical_or();
+    std::unique_ptr<ast::Expr> parse_logical_and();
+
     std::unique_ptr<ast::Expr> parse_equality();
     std::unique_ptr<ast::Expr> parse_comparison();
 
@@ -106,6 +109,7 @@ private:
     ast::VarDecl parse_var_decl(bool is_const);
     ast::Param parse_param();
     ast::FuncDecl parse_func_decl();
+    ast::StructDecl parse_struct_decl();
 public:
     Parser(std::vector<Token>& tokens, DiagnosticEngine& diagnostics)
         : tokens(std::move(tokens)), diagnostics(diagnostics) {}
