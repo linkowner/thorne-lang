@@ -29,7 +29,7 @@ Thorne is built around three core principles:
 ### Build Steps
 
 ```bash
-git clone https://github.com/your-org/thorne.git
+git clone https://github.com/thorne-lang/thorne-lang.git
 cd thorne
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
