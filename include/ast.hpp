@@ -33,21 +33,23 @@ enum class TypeKind {
     Ptr,
     
     Array,
-    Custom
+    Custom,
+    Func
 };
 
 struct TypeNode {
     TypeKind kind;
     std::string name;
-    std::shared_ptr<const TypeNode> inner; // arrays, refs, ptrs
-    std::size_t array_size = 0;            // fixed-size arrays: [T; N]
+    std::shared_ptr<const TypeNode> inner;                    // arrays, refs, ptrs
+    std::vector<std::shared_ptr<const TypeNode>> param_types; // parameter types for Func
+    std::size_t array_size = 0;                               // fixed-size arrays: [T; N]
 };
 using Type = std::shared_ptr<const TypeNode>;
 
 // Basic
 inline Type make_type(TypeKind kind) {
-    assert(kind != TypeKind::Array && kind != TypeKind::Custom && 
-        kind != TypeKind::Ref && kind != TypeKind::Ptr);
+    assert(kind != TypeKind::Array && kind != TypeKind::Custom &&
+           kind != TypeKind::Ref && kind != TypeKind::Ptr && kind != TypeKind::Func);
     return std::make_shared<TypeNode>(TypeNode{.kind = kind});
 }
 // Pointers
@@ -70,11 +72,24 @@ inline Type make_custom(std::string name) {
     assert(!name.empty() && "custom type name must be non-empty");
     return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Custom, .name = std::move(name)});
 }
+// Func
+inline Type make_func(std::vector<Type> params, Type ret) {
+    assert(ret && "func return type must be non-null");
+    return std::make_shared<TypeNode>(TypeNode{
+        .kind = TypeKind::Func,
+        .inner = std::move(ret),
+        .param_types = std::move(params)
+    });
+}
 
 inline bool same_type(const Type& a, const Type& b) {
-    if(a == b) return true;
-    if(!a || !b) return false;
-    if(a->kind != b->kind || a->name != b->name || a->array_size != b->array_size) return false;
+    if (a == b) return true;
+    if (!a || !b) return false;
+    if (a->kind != b->kind || a->name != b->name || a->array_size != b->array_size) return false;
+    if (a->param_types.size() != b->param_types.size()) return false;
+    for (std::size_t i = 0; i < a->param_types.size(); ++i) {
+        if (!same_type(a->param_types[i], b->param_types[i])) return false;
+    }
     return same_type(a->inner, b->inner);
 }
 
@@ -91,7 +106,7 @@ struct Stmt {
 
 // --- Expressions ---
 struct LiteralExpr : Expr {
-    using TypeValue = std::variant<int64_t, double, std::string, char, bool>;
+    using TypeValue = std::variant<int64_t, double, std::string, char, bool, std::nullptr_t>;
     TypeValue value;
 
     template <typename T>
@@ -106,14 +121,16 @@ struct VarExpr : Expr {
         : name(std::move(name)) {}
 };
 
-// (!x , -x , *x , &x)
+// (!x , -x , *x , &x, ++x, --x, x++, x--)
 struct UnaryExpr : Expr {
     TokenType op;
     std::unique_ptr<Expr> operand;
+    bool is_postfix = false;
 
-    explicit UnaryExpr(TokenType op, std::unique_ptr<Expr> operand)
+    explicit UnaryExpr(TokenType op, std::unique_ptr<Expr> operand, bool is_postfix = false)
         : op(op), 
-          operand(std::move(operand)) {}
+          operand(std::move(operand)),
+          is_postfix(is_postfix) {}
 };
 
 struct BinaryExpr : Expr { 
@@ -126,6 +143,16 @@ struct BinaryExpr : Expr {
           left(std::move(left)), 
           right(std::move(right)) {}
 };
+
+struct CastExpr : Expr {
+    Type target_type;
+    std::unique_ptr<Expr> expr;
+
+    explicit CastExpr(Type target_type, std::unique_ptr<Expr> expr)
+        : target_type(std::move(target_type)),
+          expr(std::move(expr)) {}
+};
+
 
 struct CallExpr : Expr {
     std::unique_ptr<Expr> callee;
@@ -193,10 +220,12 @@ struct ExprStmt : Stmt {
 struct AssignStmt : Stmt {
     std::unique_ptr<Expr> target;
     std::unique_ptr<Expr> value;
+    TokenType op = TokenType::Equal;
 
-    explicit AssignStmt(std::unique_ptr<Expr> target, std::unique_ptr<Expr> value)
-        : target(std::move(target)), 
-          value(std::move(value)) {}
+    explicit AssignStmt(std::unique_ptr<Expr> target, std::unique_ptr<Expr> value, TokenType op = TokenType::Equal)
+        : target(std::move(target)),
+          value(std::move(value)),
+          op(op) {}
 };
 
 struct BlockStmt : Stmt {
@@ -259,6 +288,30 @@ struct BreakStmt : Stmt {};
 struct ContinueStmt : Stmt {};
 
 // --- Declarations ---
+struct LoadDecl: Stmt {
+    std::string target;
+    bool is_global = false;
+
+    explicit LoadDecl(std::string target, bool is_global = false)
+        : target(std::move(target)),
+          is_global(is_global) {}
+};
+
+struct StructField {
+    std::string name;
+    Type type;
+    SourceLocation loc;
+};
+
+struct StructDecl : Stmt {
+    std::string name;
+    std::vector<StructField> fields;
+
+    explicit StructDecl(std::string name, std::vector<StructField> fields)
+        : name(std::move(name)),
+          fields(std::move(fields)) {}
+};
+
 struct VarDecl : Stmt {
     std::string name;
     Type type;
@@ -278,30 +331,22 @@ struct FuncDecl : Stmt {
     std::vector<Param> params;
     Type return_type;
     BlockStmt body;
-    explicit FuncDecl(std::string name, std::vector<Param> params, Type return_type, BlockStmt body) 
-        : name(std::move(name)), 
-          params(std::move(params)), 
-          return_type(std::move(return_type)), 
-          body(std::move(body)) {}
-};
+    bool is_extern = false;
+    bool is_variadic = false;
 
-struct StructField {
-    std::string name;
-    Type type;
-    SourceLocation loc;
-};
-
-struct StructDecl : Stmt {
-    std::string name;
-    std::vector<StructField> fields;
-
-    explicit StructDecl(std::string name, std::vector<StructField> fields)
+    explicit FuncDecl(std::string name, std::vector<Param> params, Type return_type, BlockStmt body,
+                      bool is_extern = false, bool is_variadic = false)
         : name(std::move(name)),
-          fields(std::move(fields)) {}
+          params(std::move(params)),
+          return_type(std::move(return_type)),
+          body(std::move(body)),
+          is_extern(is_extern),
+          is_variadic(is_variadic) {}
 };
 
 // --- Program ---
 struct Program {
+    std::vector<LoadDecl> loads;
     std::vector<StructDecl> structs;
     std::vector<VarDecl> globals;
     std::vector<FuncDecl> functions;

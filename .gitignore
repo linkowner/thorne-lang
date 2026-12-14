@@ -12,3 +12,6 @@ out/
 
 # Code
 *.th
+
+# Ignore
+!std/**

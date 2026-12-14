@@ -1,0 +1,27 @@
+extern "C" func malloc(int size) *void;
+extern "C" func realloc(*void ptr, int new_size) *void;
+extern "C" func free(*void ptr);
+extern "C" func memcpy(*void dst, *void src, int size) *void;
+extern "C" func memset(*void dst, i32 val, int size) *void;
+
+namespace mem {
+    func alloc(int bytes) *void {
+        return malloc(bytes);
+    }
+
+    func resize(*void ptr, int new_bytes) *void {
+        return realloc(ptr, new_bytes);
+    }
+
+    func dealloc(*void ptr) {
+        free(ptr);
+    }
+
+    func copy(*void dst, *void src, int bytes) {
+        memcpy(dst, src, bytes);
+    }
+
+    func zero(*void dst, int bytes) {
+        memset(dst, 0, bytes);
+    }
+}

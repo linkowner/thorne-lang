@@ -22,9 +22,10 @@ struct VarSymbol {
 // --- Func ---
 struct FuncSymbol {
     std::vector<ast::Type> param_types;
-    std::size_t required_params = 0; // no default value
     ast::Type return_type;
-    SourceLocation loc;
+    std::size_t required_params = 0;
+    bool is_variadic = false;
+    SourceLocation loc{};
 };
 
 // --- Struct ---

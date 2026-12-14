@@ -54,6 +54,10 @@ Token Lexer::error_token(string message) const {
 
 TokenType Lexer::get_keyword(string_view keyword) const {
     static const unordered_map<string_view, TokenType> keywords = {
+        // Utils
+        {"load", TokenType::Load},
+        {"extern", TokenType::Extern},
+
         // Keywords
         {"for", TokenType::For},
         {"in", TokenType::In},
@@ -74,6 +78,7 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         {"const", TokenType::Const},
         {"func", TokenType::Func},
         {"struct", TokenType::Struct},
+        {"namespace", TokenType::Namespace},
 
         // Types
         {"void",  TokenType::Void},
@@ -90,6 +95,7 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         // Literals
         {"true",  TokenType::True},
         {"false", TokenType::False},
+        {"null",  TokenType::Null},
     };
 
     if(auto it = keywords.find(keyword); it != keywords.end()) {
@@ -172,11 +178,23 @@ Token Lexer::scan_token() {
             if (peek() == '=') { next(); return make_token(TokenType::BangEqual); }
             return make_token(TokenType::Bang);
         
-        case '+': return make_token(TokenType::Plus);
-        case '-': return make_token(TokenType::Minus);
-
-        case '*': return make_token(TokenType::Star);
-        case '/': return make_token(TokenType::Slash);
+        case '+':
+            if (peek() == '+') { next(); return make_token(TokenType::PlusPlus); }
+            if (peek() == '=') { next(); return make_token(TokenType::PlusEqual); }
+            return make_token(TokenType::Plus);
+        case '-':
+            if (peek() == '-') { next(); return make_token(TokenType::MinusMinus); }
+            if (peek() == '=') { next(); return make_token(TokenType::MinusEqual); }
+            return make_token(TokenType::Minus);
+        case '*':
+            if (peek() == '=') { next(); return make_token(TokenType::StarEqual); }
+            return make_token(TokenType::Star);
+        case '/':
+            if (peek() == '=') { next(); return make_token(TokenType::SlashEqual); }
+            return make_token(TokenType::Slash);
+        case '%':
+            if (peek() == '=') { next(); return make_token(TokenType::PercentEqual); }
+            return make_token(TokenType::Percent);
 
         case '<':
             if (peek() == '=') { next(); return make_token(TokenType::LessEqual); }
@@ -185,7 +203,11 @@ Token Lexer::scan_token() {
             if (peek() == '=') { next(); return make_token(TokenType::GreaterEqual); }
             return make_token(TokenType::Greater);
         case '.':
-            if (peek() == '.') { next(); return make_token(TokenType::DotDot); }
+            if (peek() == '.') {
+                next();
+                if (peek() == '.') { next(); return make_token(TokenType::Ellipsis); }
+                return make_token(TokenType::DotDot);
+            }
             return make_token(TokenType::Dot);
         case '&':
             if (peek() == '&') { next(); return make_token(TokenType::AmpersandAmpersand); }
@@ -193,8 +215,6 @@ Token Lexer::scan_token() {
         case '|':
             if (peek() == '|') { next(); return make_token(TokenType::PipePipe); }
             break;
-        
-        case '%': return make_token(TokenType::Percent);
 
         case '(': return make_token(TokenType::LParen);
         case ')': return make_token(TokenType::RParen);
@@ -205,19 +225,16 @@ Token Lexer::scan_token() {
         case '{': return make_token(TokenType::LBrace);
         case '}': return make_token(TokenType::RBrace);
         
-        case ':': return make_token(TokenType::Colon);
+        case ':':
+            if (peek() == ':') { next(); return make_token(TokenType::ColonColon); }
+            return make_token(TokenType::Colon);
         case ';': return make_token(TokenType::Semicolon);
-
-        default:  return error_token(string("Unexpected character '") + c + "'");
     }
+    return error_token(string("Unexpected character '") + c + "'");
 }
 
 vector<Token> Lexer::tokenize() {
     vector<Token> tokenized;
-    
-    #ifdef LANG_DEBUG
-    std::cout << "--- LEXER ---\n";
-    #endif
 
     while(!is_at_end()) {
         skip_whitespace();
@@ -225,11 +242,6 @@ vector<Token> Lexer::tokenize() {
 
         Token token = scan_token();
         tokenized.push_back(token);
-
-        #ifdef LANG_DEBUG
-        std::cout << "[" << token.name << "]"; 
-        if (token.type == TokenType::Semicolon) { std::cout << '\n'; }
-        #endif
     };
 
     tokenized.push_back(Token{TokenType::Eof, "", SourceLocation{offset, line}});

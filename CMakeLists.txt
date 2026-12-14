@@ -86,8 +86,8 @@ else()
 endif()
 
 # --- executable ---
-add_executable(compilator main.cpp)
-target_link_libraries(compilator PRIVATE lang_core)
-set_target_properties(compilator PROPERTIES
+add_executable(thc main.cpp)
+target_link_libraries(thc PRIVATE lang_core)
+set_target_properties(thc PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )

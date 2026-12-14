@@ -1,0 +1,25 @@
+extern "C" func puts(str s) i32;
+extern "C" func printf(str fmt, ...) i32;
+extern "C" func scanf(str fmt, ...) i32;
+
+namespace io {
+    func print(str s) {
+        printf("%s", s);
+    }
+
+    func println(str s) {
+        puts(s);
+    }
+
+    func print_char(char c) {
+        printf("%c", c);
+    }
+
+    func println_char(char c) {
+        printf("%c\n", c);
+    }
+
+    func input(str buf) bool {
+        return scanf("%255s", buf) == 1;
+    }
+}

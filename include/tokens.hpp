@@ -7,8 +7,12 @@
 namespace lang {
 
 enum class TokenType {
+    // Utils
+    Load, Extern,
+     
     // Keywords
     Let, Const, Func, Struct,
+    Namespace,
 
     For, In,
     While, Loop,
@@ -27,7 +31,7 @@ enum class TokenType {
     // Type Literals
     IntLiteral, FloatLiteral,
     StrLiteral, CharLiteral,
-    True, False,
+    True, False, Null,
 
     // Math signs
     Plus, Minus, 
@@ -41,11 +45,17 @@ enum class TokenType {
 
     // Double signs
     EqualEqual, BangEqual,
-    DotDot,
+    DotDot, ColonColon,
     AmpersandAmpersand, PipePipe,
 
+    PlusPlus, MinusMinus,
+
+    PlusEqual, MinusEqual,
+    StarEqual, SlashEqual,
+    PercentEqual,
+
     // Syntax
-    Semicolon, Colon,
+    Semicolon, Colon, Ellipsis,
     Dot, Comma,
     LParen, RParen,     // ()
     LBracket, RBracket, // []

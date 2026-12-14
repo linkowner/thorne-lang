@@ -2,8 +2,9 @@
 #define TYPE_CHECKER_HPP
 
 #include <cstddef>
-#include <unordered_set>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 #include "ast.hpp"
 #include "diagnostics.hpp"
@@ -60,12 +61,13 @@ private:
     ast::Type check_unary(ast::UnaryExpr& expr);
     ast::Type check_binary(ast::BinaryExpr& expr);
     ast::Type check_call(ast::CallExpr& expr);
+    ast::Type check_cast(ast::CastExpr& expr);
 
 public:
     explicit TypeChecker(DiagnosticEngine& diagnostics) 
         : diagnostics(diagnostics) {}
     
-    void check(ast::Program& program);
+    void check(ast::Program& program, const std::vector<const ast::Program*>& imports = {});
 };
 
 }

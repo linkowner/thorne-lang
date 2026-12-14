@@ -24,40 +24,105 @@
 
 namespace fs = std::filesystem;
 
+using std::error_code;
+using std::move;
+using std::string;
+using std::vector;
+
 namespace lang {
 namespace {
-    std::string read_source(const fs::path& path) {
+    string read_source(const fs::path& path) {
         std::ifstream file(path, std::ios::in | std::ios::binary);
-        if (!file.is_open()) return {};
+        if(!file.is_open()) return {};
         std::ostringstream ss;
         ss << file.rdbuf();
         return ss.str();
     }
 }
 
-std::unique_ptr<llvm::Module> Driver::compile_file(const fs::path& path) {
-    std::string code = read_source(path);
-    if (code.empty()) {
-        diagnostics.report(Stage::Lexer, {0, 0}, "Could not open or read file: " + path.string(), Severity::Error);
-        return nullptr;
+fs::path Driver::resolve_load_path(
+    const ast::LoadDecl& load,
+    const fs::path& from_file,
+    const vector<fs::path>& search_paths
+) {
+    if(!load.is_global) {
+        fs::path candidate = from_file.parent_path() / load.target;
+        if(!candidate.has_extension() && !fs::exists(candidate)) {
+            candidate += ".th";
+        }
+        return candidate;
     }
+
+    string rel = load.target;
+    if(!fs::path(rel).has_extension()) {
+        rel += ".th";
+    }
+
+    for(const auto& dir : search_paths) {
+        fs::path candidate = dir / rel;
+        if(fs::exists(candidate)) return candidate;
+    }
+
+    fs::path default_std = fs::current_path() / "std" / rel;
+    if(fs::exists(default_std)) return default_std;
+
+    return fs::path("std") / rel;
+}
+
+bool Driver::load_module_recursive(
+    const fs::path& file_path,
+    SourceLocation load_loc,
+    const vector<fs::path>& search_paths,
+    std::unordered_map<string, ModuleUnit>& modules,
+    std::unordered_set<string>& visiting,
+    vector<string>& topo_order
+) {
+    error_code ec;
+    fs::path canon = fs::weakly_canonical(file_path, ec);
+    if(ec || !fs::exists(canon)) {
+        diagnostics.report(Stage::Parser, load_loc,
+            "Could not find module: '" + file_path.string() + "'", Severity::Error);
+        return false;
+    }
+
+    string key = canon.string();
+    if(modules.contains(key)) return true;
+    if(visiting.contains(key)) {
+        diagnostics.report(Stage::Parser, load_loc,
+            "Circular module load detected involving '" + canon.filename().string() + "'", Severity::Error);
+        return false;
+    }
+
+    string code = read_source(canon);
+    if(code.empty()) {
+        diagnostics.report(Stage::Lexer, load_loc,
+            "Could not open or read module: " + canon.string(), Severity::Error);
+        return false;
+    }
+
+    visiting.insert(key);
 
     Lexer lexer(code, diagnostics);
     auto tokens = lexer.tokenize();
 
     Parser parser(tokens, diagnostics);
-    auto parsed = parser.parse();
-    if (diagnostics.has_errors()) return nullptr;
+    ast::Program prog = parser.parse();
+    if(diagnostics.has_errors()) return false;
 
-    TypeChecker checker(diagnostics);
-    checker.check(parsed);
-    if (diagnostics.has_errors()) return nullptr;
+    vector<string> deps;
+    deps.reserve(prog.loads.size());
+    for(const auto& ld : prog.loads) {
+        fs::path dep_path = resolve_load_path(ld, canon, search_paths);
+        if(!load_module_recursive(dep_path, ld.loc, search_paths, modules, visiting, topo_order)) {
+            return false;
+        }
+        deps.push_back(fs::weakly_canonical(dep_path).string());
+    }
 
-    Codegen codegen(context, diagnostics, path.stem().string());
-    codegen.generate(parsed);
-    if (diagnostics.has_errors()) return nullptr;
-
-    return codegen.take_module();
+    visiting.erase(key);
+    modules.emplace(key, ModuleUnit{canon, move(prog), move(deps)});
+    topo_order.push_back(key);
+    return true;
 }
 
 bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bool optimize) {
@@ -65,13 +130,21 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
 
-    std::string triple_str = llvm::sys::getDefaultTargetTriple();
+    string triple_str = llvm::sys::getDefaultTargetTriple();
+
+#ifdef _WIN32
+    llvm::Triple host_triple(triple_str);
+    if(!host_triple.isOSWindows()) {
+        triple_str = "x86_64-w64-windows-gnu";
+    }
+#endif
+
     llvm::Triple triple(triple_str);
     module.setTargetTriple(triple);
 
-    std::string error;
+    string error;
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, error);
-    if (!target) {
+    if(!target) {
         diagnostics.report(Stage::Codegen, {0, 0}, "Target lookup failed: " + error, Severity::Error);
         return false;
     }
@@ -80,9 +153,10 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
     auto target_machine = std::unique_ptr<llvm::TargetMachine>(
         target->createTargetMachine(triple, "generic", "", opt, llvm::Reloc::PIC_)
     );
+
     module.setDataLayout(target_machine->createDataLayout());
 
-    if (optimize) {
+    if(optimize) {
         llvm::LoopAnalysisManager lam;
         llvm::FunctionAnalysisManager fam;
         llvm::CGSCCAnalysisManager cgam;
@@ -99,15 +173,15 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
         mpm.run(module, mam);
     }
 
-    std::error_code ec;
+    error_code ec;
     llvm::raw_fd_ostream dest(obj_path.string(), ec, llvm::sys::fs::OF_None);
-    if (ec) {
+    if(ec) {
         diagnostics.report(Stage::Codegen, {0, 0}, "Could not open temporary object file: " + ec.message(), Severity::Error);
         return false;
     }
 
     llvm::legacy::PassManager pass;
-    if (target_machine->addPassesToEmitFile(pass, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+    if(target_machine->addPassesToEmitFile(pass, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
         diagnostics.report(Stage::Codegen, {0, 0}, "TargetMachine cannot emit object file", Severity::Error);
         return false;
     }
@@ -119,22 +193,22 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
 
 bool Driver::link_executable(const fs::path& obj_path, const fs::path& exe_path) {
     auto linker = llvm::sys::findProgramByName("clang");
-    if (!linker) linker = llvm::sys::findProgramByName("g++");
-    if (!linker) linker = llvm::sys::findProgramByName("gcc");
+    if(!linker) linker = llvm::sys::findProgramByName("g++");
+    if(!linker) linker = llvm::sys::findProgramByName("gcc");
 
-    if (!linker) {
+    if(!linker) {
         diagnostics.report(Stage::Linker, {0, 0},
             "No system linker (clang, g++, or gcc) found in PATH", Severity::Error);
         return false;
     }
 
-    std::string obj_str = obj_path.string();
-    std::string exe_str = exe_path.string();
-    std::vector<llvm::StringRef> args = {*linker, obj_str, "-o", exe_str};
+    string obj_str = obj_path.string();
+    string exe_str = exe_path.string();
+    vector<llvm::StringRef> args = {*linker, obj_str, "-o", exe_str};
 
-    std::string err_msg;
+    string err_msg;
     int rc = llvm::sys::ExecuteAndWait(*linker, args, std::nullopt, {}, 0, 0, &err_msg);
-    if (rc != 0) {
+    if(rc != 0) {
         diagnostics.report(Stage::Linker, {0, 0},
             "Linking failed" + (err_msg.empty() ? "" : ": " + err_msg), Severity::Error);
         return false;
@@ -145,32 +219,80 @@ bool Driver::link_executable(const fs::path& obj_path, const fs::path& exe_path)
 bool Driver::build(const BuildOptions& options) {
     if (options.input_files.empty()) return false;
 
+    auto step_msg = [&](int pct, std::string_view msg) {
+        if (!options.verbose) return;
+        std::cout << "[" << pct << "%] " << msg << '\n';
+    };
+
+    step_msg(10, "Parsing & resolving modules...");
+
+    std::unordered_map<string, ModuleUnit> modules;
+    std::unordered_set<string> visiting;
+    vector<string> topo_order;
+
+    for (const auto& file : options.input_files) {
+        if (!load_module_recursive(file, {0, 0}, options.search_paths, modules, visiting, topo_order)) {
+            return false;
+        }
+    }
+
     auto combined = std::make_unique<llvm::Module>("program", context);
     llvm::Linker linker(*combined);
 
-    for (const auto& file : options.input_files) {
-        auto mod = compile_file(file);
-        if (!mod) return false;
-        if (linker.linkInModule(std::move(mod))) {
-            diagnostics.report(Stage::Linker, {0, 0}, "Failed to link module: " + file.string(), Severity::Error);
+    std::size_t n = topo_order.size();
+    for (std::size_t idx = 0; idx < n; ++idx) {
+        auto& unit = modules.at(topo_order[idx]);
+        string mod_name = unit.canonical_path.filename().string();
+        int base_pct = 20 + static_cast<int>((idx * 50) / n);
+
+        vector<const ast::Program*> imported_progs;
+        imported_progs.reserve(unit.direct_deps.size());
+        for (const auto& dep_key : unit.direct_deps) {
+            imported_progs.push_back(&modules.at(dep_key).ast);
+        }
+
+        step_msg(base_pct, "Type checking " + mod_name + "...");
+        TypeChecker checker(diagnostics);
+        checker.check(unit.ast, imported_progs);
+        if (diagnostics.has_errors()) return false;
+
+        step_msg(base_pct + static_cast<int>(25 / n), "Generating IR for " + mod_name + "...");
+        Codegen codegen(context, diagnostics, unit.canonical_path.stem().string());
+        codegen.generate(unit.ast, imported_progs);
+        if (diagnostics.has_errors()) return false;
+
+        if (linker.linkInModule(codegen.take_module())) {
+            diagnostics.report(Stage::Linker, {0, 0},
+                "Failed to link module: " + unit.canonical_path.string(), Severity::Error);
             return false;
         }
     }
 
     if (options.emit_llvm || options.output_path.extension() == ".ll") {
-        std::error_code ec;
+        error_code ec;
         llvm::raw_fd_ostream out(options.output_path.string(), ec, llvm::sys::fs::OF_None);
         if (ec) return false;
         combined->print(out, nullptr);
+        step_msg(100, "Wrote LLVM IR -> " + options.output_path.string());
         return true;
     }
 
+    step_msg(80, options.optimize ? "Optimizing (-O2) & emitting object file..." : "Emitting object file (-O0)...");
     fs::path temp_obj = fs::temp_directory_path() / (options.output_path.stem().string() + "_tmp.o");
-    bool ok = emit_object_file(*combined, temp_obj, options.optimize) &&
-              link_executable(temp_obj, options.output_path);
+    if (!emit_object_file(*combined, temp_obj, options.optimize)) {
+        error_code ec;
+        fs::remove(temp_obj, ec);
+        return false;
+    }
 
-    std::error_code ec;
+    step_msg(92, "Linking " + options.output_path.string() + "...");
+    bool ok = link_executable(temp_obj, options.output_path);
+
+    error_code ec;
     fs::remove(temp_obj, ec);
+    if (ok) {
+        step_msg(100, "Done -> " + options.output_path.string());
+    }
     return ok;
 }
 

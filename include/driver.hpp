@@ -4,20 +4,25 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 
+#include "ast.hpp"
 #include "diagnostics.hpp"
 
 namespace lang {
 
 struct BuildOptions {
     std::vector<std::filesystem::path> input_files;
+    std::vector<std::filesystem::path> search_paths; // global/std modules
     std::filesystem::path output_path;
     bool optimize = true;
     bool emit_llvm = false;
+    bool verbose = true;
 };
 
 class Driver {
@@ -25,7 +30,27 @@ private:
     DiagnosticEngine& diagnostics;
     llvm::LLVMContext context;
 
-    std::unique_ptr<llvm::Module> compile_file(const std::filesystem::path& path);
+    struct ModuleUnit {
+        std::filesystem::path canonical_path;
+        ast::Program ast;
+        std::vector<std::string> direct_deps;
+    };
+
+    std::filesystem::path resolve_load_path(
+        const ast::LoadDecl& load,
+        const std::filesystem::path& from_file,
+        const std::vector<std::filesystem::path>& search_paths
+    );
+
+    bool load_module_recursive(
+        const std::filesystem::path& file_path,
+        SourceLocation load_loc,
+        const std::vector<std::filesystem::path>& search_paths,
+        std::unordered_map<std::string, ModuleUnit>& modules,
+        std::unordered_set<std::string>& visiting,
+        std::vector<std::string>& topo_order
+    );
+
     bool emit_object_file(llvm::Module& module, const std::filesystem::path& obj_path, bool optimize);
     bool link_executable(const std::filesystem::path& obj_path, const std::filesystem::path& exe_path);
 

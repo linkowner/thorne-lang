@@ -24,6 +24,12 @@ private:
     std::unique_ptr<llvm::Module> module;
     llvm::IRBuilder<> builder;
 
+    struct FuncMeta {
+        std::string mangled_name;
+        std::vector<bool> ref_params;
+        std::vector<const ast::Expr*> default_inits;
+    };
+
     struct VarSlot {
         llvm::AllocaInst* alloca = nullptr;
         llvm::Type* type = nullptr;
@@ -32,10 +38,13 @@ private:
     };
 
     std::vector<std::unordered_map<std::string, VarSlot>> locals;
+    
     std::unordered_map<std::string, llvm::GlobalVariable*> globals;
     std::unordered_map<std::string, llvm::StructType*> struct_types;
     std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> struct_field_indices;
-    std::unordered_map<std::string, std::vector<bool>> func_ref_params;
+    
+    std::unordered_map<std::string, FuncMeta> funcs;
+    std::vector<std::string> scope_path;
     std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loop_stack; // {continue_bb, break_bb}
 
     // --- Scope & Type Helpers ---
@@ -69,6 +78,7 @@ private:
     llvm::Value* gen_unary(const ast::UnaryExpr& expr);
     llvm::Value* gen_binary(const ast::BinaryExpr& expr);
     llvm::Value* gen_call(const ast::CallExpr& expr);
+    llvm::Value* gen_cast(const ast::CastExpr& expr);
     llvm::Value* gen_array_literal(const ast::ArrayLiteralExpr& expr);
     llvm::Value* gen_index(const ast::IndexExpr& expr);
     llvm::Value* gen_struct_init(const ast::StructInitExpr& expr);
@@ -81,7 +91,7 @@ public:
           module(std::make_unique<llvm::Module>(module_name, context)),
           builder(context) {}
 
-    void generate(const ast::Program& program);
+    void generate(const ast::Program& program, const std::vector<const ast::Program*>& imports = {});
     void print_ir() const;
     bool write_ir_to_file(const std::string& filename) const;
     std::unique_ptr<llvm::Module> take_module() { return std::move(module); }
