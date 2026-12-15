@@ -547,6 +547,8 @@ llvm::Value* Codegen::gen_unary(const ast::UnaryExpr& expr) {
     if(!val) return nullptr;
 
     switch (expr.op) {
+        case TokenType::Ampersand:
+            return get_lvalue_ptr(*expr.operand);
         case TokenType::Minus:
             return val->getType()->isFloatingPointTy()
                 ? builder.CreateFNeg(val, "fnegtmp")
@@ -563,17 +565,17 @@ llvm::Value* Codegen::gen_unary(const ast::UnaryExpr& expr) {
 llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
     llvm::Value* lhs = gen_expr(*expr.left);
     llvm::Value* rhs = gen_expr(*expr.right);
-    if(!lhs || !rhs) return nullptr;
+    if (!lhs || !rhs) return nullptr;
 
     // Char and string concatenation
-    if(expr.op == TokenType::Plus && expr.type && expr.type->kind == ast::TypeKind::Str) {
+    if (expr.op == TokenType::Plus && expr.type && expr.type->kind == ast::TypeKind::Str) {
         auto* ptr_ty = llvm::PointerType::getUnqual(context);
         auto* i64_ty = llvm::Type::getInt64Ty(context);
         auto* i8_ty  = llvm::Type::getInt8Ty(context);
         auto* arr2_ty = llvm::ArrayType::get(i8_ty, 2);
 
         auto char_to_cstr = [&](llvm::Value* v, const char* name) -> llvm::Value* {
-            if(!v->getType()->isIntegerTy(8)) return v;
+            if (!v->getType()->isIntegerTy(8)) return v;
             llvm::Function* fn = builder.GetInsertBlock()->getParent();
             llvm::AllocaInst* tmp = create_entry_alloca(fn, name, arr2_ty);
             llvm::Value* p0 = builder.CreateConstInBoundsGEP2_64(arr2_ty, tmp, 0, 0);
@@ -603,7 +605,21 @@ llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
         return buf;
     }
 
-    if(!lhs->getType()->isIntegerTy() && !lhs->getType()->isFloatingPointTy() && !lhs->getType()->isPointerTy()) {
+    // String equality / inequality via strcmp
+    if ((expr.op == TokenType::EqualEqual || expr.op == TokenType::BangEqual) &&
+        expr.left->type && expr.left->type->kind == ast::TypeKind::Str) {
+        auto* ptr_ty = llvm::PointerType::getUnqual(context);
+        auto* i32_ty = llvm::Type::getInt32Ty(context);
+        auto strcmp_fn = module->getOrInsertFunction("strcmp", llvm::FunctionType::get(i32_ty, {ptr_ty, ptr_ty}, false));
+
+        llvm::Value* cmp = builder.CreateCall(strcmp_fn, {lhs, rhs}, "strcmp");
+        llvm::Value* zero = llvm::ConstantInt::get(i32_ty, 0);
+        return (expr.op == TokenType::EqualEqual)
+            ? builder.CreateICmpEQ(cmp, zero, "streq")
+            : builder.CreateICmpNE(cmp, zero, "strne");
+    }
+
+    if (!lhs->getType()->isIntegerTy() && !lhs->getType()->isFloatingPointTy() && !lhs->getType()->isPointerTy()) {
         diagnostics.report(
             Stage::Codegen,
             expr.loc,
@@ -642,8 +658,11 @@ llvm::Value* Codegen::gen_call(const ast::CallExpr& expr) {
                 args.reserve(callee->arg_size());
 
                 for(std::size_t i = 0; i < expr.args.size(); ++i) {
-                    llvm::Value* a = (i < meta.ref_params.size() && meta.ref_params[i])
-                        ? get_lvalue_ptr(*expr.args[i])
+                    bool is_ref = (i < meta.ref_params.size() && meta.ref_params[i]);
+                    llvm::Value* a = is_ref
+                        ? ((expr.args[i]->type && expr.args[i]->type->kind == ast::TypeKind::Ptr)
+                            ? gen_expr(*expr.args[i])
+                            : get_lvalue_ptr(*expr.args[i]))
                         : gen_expr(*expr.args[i]);
 
                     if(!a) {
@@ -733,7 +752,7 @@ llvm::Value* Codegen::gen_cast(const ast::CastExpr& expr) {
     }
 
     // Any scalar to str
-    if(dst_k == Str) {
+    if (dst_k == Str && src_k != Ptr) {
         auto* ptr_ty = llvm::PointerType::getUnqual(context);
         auto* i64_ty = llvm::Type::getInt64Ty(context);
         auto* i32_ty = llvm::Type::getInt32Ty(context);
@@ -783,10 +802,13 @@ llvm::Value* Codegen::gen_cast(const ast::CastExpr& expr) {
         return builder.CreateICmpNE(val, llvm::ConstantInt::get(val->getType(), 0), "ibool");
     }
 
-    // Pointer to Pointer or Int to Pointer
-    if(dst_k == Ptr && src_k == Ptr) return val;
-    if(dst_k == Ptr && val->getType()->isIntegerTy()) return builder.CreateIntToPtr(val, dst_ty, "inttoptr");
-    if(src_k == Ptr && dst_ty->isIntegerTy()) return builder.CreatePtrToInt(val, dst_ty, "ptrtoint");
+    // Pointer / Str to Pointer / Str or Int to Pointer
+    bool dst_ptr = (dst_k == Ptr || dst_k == Str);
+    bool src_ptr = (src_k == Ptr || src_k == Str);
+    if (dst_ptr && src_ptr) return val;
+    if (dst_ptr && val->getType()->isIntegerTy()) return builder.CreateIntToPtr(val, dst_ty, "inttoptr");
+    if (src_ptr && dst_ty->isIntegerTy()) return builder.CreatePtrToInt(val, dst_ty, "ptrtoint");
+
 
     // Numeric to Numeric
     bool src_fp = val->getType()->isFloatingPointTy();

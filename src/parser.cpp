@@ -460,6 +460,8 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
             auto g = parse_var_decl(previous().type == TokenType::Const);
             g.name = full_prefix + "::" + g.name;
             program.globals.push_back(move(g));
+        } else if (match(TokenType::Extend)) {
+            parse_extend_decl(program, full_prefix);
         } else {
             diagnostics.report(Stage::Parser, peek().location, "Expected declaration inside namespace");
             next();
@@ -468,6 +470,30 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
     consume(TokenType::RBrace, "Expected '}' after namespace body");
 }
 
+void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_prefix) {
+    ast::Type target_type = parse_type();
+    if (!ns_prefix.empty() && target_type && target_type->kind == ast::TypeKind::Custom &&
+        target_type->name.find("::") == std::string::npos) {
+        target_type = ast::make_custom(ns_prefix + "::" + target_type->name);
+    }
+
+    bool ref_self = target_type &&
+        (target_type->kind == ast::TypeKind::Custom || target_type->kind == ast::TypeKind::Array);
+    ast::Type self_type = ref_self ? ast::make_ref(target_type) : target_type;
+    std::string prefix = ast::type_key(target_type) + "::";
+
+    consume(TokenType::LBrace, "Expected '{' after extend target type");
+    while (!check(TokenType::RBrace) && !is_at_end()) {
+        consume(TokenType::Func, "Expected 'func' method declaration inside 'extend' block");
+        ast::FuncDecl fn = parse_func_decl();
+        ast::Param self_param("self", self_type, nullptr, false);
+        self_param.loc = fn.loc;
+        fn.params.insert(fn.params.begin(), std::move(self_param));
+        fn.name = prefix + fn.name;
+        program.functions.push_back(std::move(fn));
+    }
+    consume(TokenType::RBrace, "Expected '}' after extend body");
+}
 
 ast::LoadDecl Parser::parse_load_decl() {
     SourceLocation loc = previous().location;
@@ -630,6 +656,8 @@ ast::Program Parser::parse() {
             program.globals.push_back(parse_var_decl(previous().type == TokenType::Const));
         } else if(match(TokenType::Extern)) {
             program.functions.push_back(parse_extern_decl());
+        } else if (match(TokenType::Extend)) {
+            parse_extend_decl(program, "");
         } else {
             diagnostics.report(Stage::Parser, peek().location, "Expected top-level declaration ('struct', 'func', 'let', or 'const')");
             next();

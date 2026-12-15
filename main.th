@@ -1,22 +1,7 @@
 load io;
 load mem;
-
-struct Node {
-    int val;
-    *Node next;
-}
+load methods;
 
 func main() int {
-    let *Node head = null;
-    if head == null {
-        head = mem::alloc(16);
-        (*head).val = 77;
-        (*head).next = null;
-    }
-
-    if head != null {
-        io::println("Node value = " + (str)(*head).val);
-        mem::dealloc(head);
-    }
     return 0;
 }

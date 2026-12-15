@@ -649,12 +649,15 @@ ast::Type TypeChecker::check_unary(ast::UnaryExpr& expr) {
             }
             return ast::make_type(ast::TypeKind::Bool);
 
-        case TokenType::Ampersand:
+        case TokenType::Ampersand: {
             if (!is_lvalue(*expr.operand)) {
                 error(expr.loc, "Cannot take address of non-lvalue expression");
                 return nullptr;
             }
-            return ast::make_ptr(operand_type);
+            ast::Type inner = check_expr(*expr.operand);
+            if (!inner) return nullptr;
+            return ast::make_ptr(inner);
+        }
 
         case TokenType::Star:
             if (operand_type->kind != ast::TypeKind::Ptr && operand_type->kind != ast::TypeKind::Ref) {
@@ -727,17 +730,20 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
         case TokenType::Less:
         case TokenType::LessEqual:
         case TokenType::Greater:
-        case TokenType::GreaterEqual:
-            if(!is_numeric(left_type) || !ast::same_type(left_type, right_type)) {
-                error(expr.loc, "Comparison requires matching numeric operands");
+        case TokenType::GreaterEqual: {
+            bool valid = is_numeric(left_type) || left_type->kind == ast::TypeKind::Char;
+            if (!valid || !ast::same_type(left_type, right_type)) {
+                error(expr.loc, "Comparison requires matching numeric or char operands");
                 return nullptr;
             }
             return ast::make_type(ast::TypeKind::Bool);
+        }
 
         case TokenType::EqualEqual:
         case TokenType::BangEqual: {
             bool both_ptrs = (left_type->kind == ast::TypeKind::Ptr && right_type->kind == ast::TypeKind::Ptr);
-            if (!both_ptrs && !is_numeric(left_type) && !is_bool(left_type) && left_type->kind != ast::TypeKind::Char) {
+            bool both_strs = (left_type->kind == ast::TypeKind::Str && right_type->kind == ast::TypeKind::Str);
+            if (!both_ptrs && !both_strs && !is_numeric(left_type) && !is_bool(left_type) && left_type->kind != ast::TypeKind::Char) {
                 error(expr.loc, "Cannot compare values of type '" + type_name(left_type) + "'");
                 return nullptr;
             }
@@ -753,6 +759,73 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
     }
 }
 ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
+    // Extension / Type method call
+    if (auto* mem = dynamic_cast<ast::MemberExpr*>(expr.callee.get())) {
+        ast::Type obj_t = check_expr(*mem->object);
+        if (!obj_t) return nullptr;
+
+        ast::Type base_t = (obj_t->kind == ast::TypeKind::Ref || obj_t->kind == ast::TypeKind::Ptr)
+            ? obj_t->inner : obj_t;
+
+        std::string method_name = ast::type_key(base_t) + "::" + mem->member;
+        if (const FuncSymbol* func = symbols.lookup_func(method_name)) {
+            bool expects_ref_self = !func->param_types.empty() &&
+                                    func->param_types[0] &&
+                                    func->param_types[0]->kind == ast::TypeKind::Ref;
+
+            if (expects_ref_self && obj_t->kind != ast::TypeKind::Ptr && !is_lvalue(*mem->object)) {
+                error(expr.loc, "Cannot call mutating method '" + mem->member + "' on temporary rvalue");
+                return func->return_type;
+            }
+
+            std::size_t min_user_args = (func->required_params > 0) ? (func->required_params - 1) : 0;
+            std::size_t max_user_args = (func->param_types.size() > 0) ? (func->param_types.size() - 1) : 0;
+
+            bool wrong_count = func->is_variadic
+                ? (expr.args.size() < min_user_args)
+                : (expr.args.size() < min_user_args || expr.args.size() > max_user_args);
+
+            if (wrong_count) {
+                error(expr.loc, "Method '" + mem->member + "' expects " +
+                                (func->is_variadic ? "at least " : "") +
+                                std::to_string(min_user_args) + " arguments, got " +
+                                std::to_string(expr.args.size()));
+                return func->return_type;
+            }
+
+            for (std::size_t i = 0; i < expr.args.size(); ++i) {
+                if (i + 1 >= func->param_types.size()) {
+                    check_expr(*expr.args[i]);
+                    continue;
+                }
+
+                const ast::Type& expected_param = func->param_types[i + 1];
+                if (expected_param && expected_param->kind == ast::TypeKind::Ref) {
+                    ast::Type arg_type = check_expr(*expr.args[i], expected_param->inner);
+                    if (!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
+                        error(expr.args[i]->loc, "Invalid reference argument " + std::to_string(i + 1));
+                    }
+                    continue;
+                }
+                ast::Type arg_type = check_expr(*expr.args[i], expected_param);
+                if (arg_type && !is_assignable(expected_param, arg_type)) {
+                    error(expr.args[i]->loc, "Argument " + std::to_string(i + 1) + ": expected '" +
+                        type_name(expected_param) + "', got '" + type_name(arg_type) + "'");
+                }
+            }
+
+            // Rewrite `obj.method(args...)` to `Type::method(obj, args...)`
+            auto target_var = std::make_unique<ast::VarExpr>(method_name);
+            target_var->loc = mem->loc;
+            target_var->type = ast::make_func(func->param_types, func->return_type);
+
+            expr.args.insert(expr.args.begin(), std::move(mem->object));
+            expr.callee = std::move(target_var);
+            return func->return_type;
+        }
+    }
+
+    // Direct call by function name 
     if (auto* callee_var = dynamic_cast<ast::VarExpr*>(expr.callee.get())) {
         if (const FuncSymbol* func = symbols.lookup_func(callee_var->name)) {
             expr.callee->type = ast::make_func(func->param_types, func->return_type);
@@ -843,14 +916,17 @@ ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
         return expr.target_type;
     }
 
-    // Pointer to Pointer or Int to Pointer
-    if ((expr.target_type->kind == Ptr && (src->kind == Ptr || is_integer(src))) ||
-        (is_integer(expr.target_type) && src->kind == Ptr)) {
+    // Primitive to Str
+    if (expr.target_type->kind == Str && is_scalar(src)) {
         return expr.target_type;
     }
 
-    // Primitive
-    if (expr.target_type->kind == Str && is_scalar(src)) {
+    // Pointer / Str to Pointer / Str or Int to Pointer (`(*char)s`, `(str)buf`)
+    auto is_ptr_like = [](const ast::Type& t) {
+        return t->kind == Ptr || t->kind == Str;
+    };
+    if ((is_ptr_like(expr.target_type) && (is_ptr_like(src) || is_integer(src))) ||
+        (is_integer(expr.target_type) && is_ptr_like(src))) {
         return expr.target_type;
     }
 

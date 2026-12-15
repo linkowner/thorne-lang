@@ -246,9 +246,9 @@ bool Driver::build(const BuildOptions& options) {
         int base_pct = 20 + static_cast<int>((idx * 50) / n);
 
         vector<const ast::Program*> imported_progs;
-        imported_progs.reserve(unit.direct_deps.size());
-        for (const auto& dep_key : unit.direct_deps) {
-            imported_progs.push_back(&modules.at(dep_key).ast);
+        imported_progs.reserve(idx);
+        for (std::size_t dep_i = 0; dep_i < idx; ++dep_i) {
+            imported_progs.push_back(&modules.at(topo_order[dep_i]).ast);
         }
 
         step_msg(base_pct, "Type checking " + mod_name + "...");

@@ -57,6 +57,7 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         // Utils
         {"load", TokenType::Load},
         {"extern", TokenType::Extern},
+        {"extend", TokenType::Extend},
 
         // Keywords
         {"for", TokenType::For},

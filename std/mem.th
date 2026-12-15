@@ -1,4 +1,5 @@
 extern "C" func malloc(int size) *void;
+extern "C" func calloc(int count, int size) *void;
 extern "C" func realloc(*void ptr, int new_size) *void;
 extern "C" func free(*void ptr);
 extern "C" func memcpy(*void dst, *void src, int size) *void;
@@ -9,12 +10,18 @@ namespace mem {
         return malloc(bytes);
     }
 
+    func alloc_zero(int count, int elem_size) *void {
+        return calloc(count, elem_size);
+    }
+
     func resize(*void ptr, int new_bytes) *void {
         return realloc(ptr, new_bytes);
     }
 
     func dealloc(*void ptr) {
-        free(ptr);
+        if ptr != null {
+            free(ptr);
+        }
     }
 
     func copy(*void dst, *void src, int bytes) {

@@ -109,6 +109,7 @@ private:
     // --- Declarations ---
     std::string parse_qualified_name();
     void parse_namespace_decl(ast::Program& program, const std::string& prefix);
+    void parse_extend_decl(ast::Program& program, const std::string& ns_prefix);
     ast::LoadDecl parse_load_decl();
     ast::VarDecl parse_var_decl(bool is_const);
     ast::Param parse_param();

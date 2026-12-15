@@ -93,6 +93,33 @@ inline bool same_type(const Type& a, const Type& b) {
     return same_type(a->inner, b->inner);
 }
 
+inline std::string type_key(const Type& t) {
+    if (!t) return "<null>";
+    switch (t->kind) {
+        case TypeKind::Void:    return "void";
+        case TypeKind::Int32:   return "i32";
+        case TypeKind::Int64:   return "int";
+        case TypeKind::Float32: return "f32";
+        case TypeKind::Float64: return "float";
+        case TypeKind::Bool:    return "bool";
+        case TypeKind::Char:    return "char";
+        case TypeKind::Str:     return "str";
+        case TypeKind::Ptr:     return "*" + type_key(t->inner);
+        case TypeKind::Ref:     return "&" + type_key(t->inner);
+        case TypeKind::Array:   return "[" + type_key(t->inner) + "; " + std::to_string(t->array_size) + "]";
+        case TypeKind::Custom:  return t->name;
+        case TypeKind::Func: {
+            std::string s = "func(";
+            for (std::size_t i = 0; i < t->param_types.size(); ++i) {
+                if (i > 0) s += ", ";
+                s += type_key(t->param_types[i]);
+            }
+            return s + ")";
+        }
+    }
+    return "<unknown>";
+}
+
 // --- Base Structs --- 
 struct Expr { 
     Type type;
