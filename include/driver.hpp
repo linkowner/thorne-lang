@@ -18,10 +18,15 @@ namespace lang {
 
 struct BuildOptions {
     std::vector<std::filesystem::path> input_files;
+    
     std::vector<std::filesystem::path> search_paths; // global/std modules
     std::filesystem::path output_path;
-    bool optimize = true;
+
+    std::vector<std::string> lib_paths; // -L<dir>
+    std::vector<std::string> libs;      // -l<lib>
+
     bool emit_llvm = false;
+    bool optimize = true;
     bool verbose = true;
 };
 
@@ -52,7 +57,7 @@ private:
     );
 
     bool emit_object_file(llvm::Module& module, const std::filesystem::path& obj_path, bool optimize);
-    bool link_executable(const std::filesystem::path& obj_path, const std::filesystem::path& exe_path);
+    bool link_executable(const std::filesystem::path& obj_path, const BuildOptions& options);
 
 public:
     explicit Driver(DiagnosticEngine& diagnostics) : diagnostics(diagnostics) {}

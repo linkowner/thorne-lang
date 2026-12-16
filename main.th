@@ -2,6 +2,154 @@ load io;
 load mem;
 load methods;
 
+enum Op {
+    Push,
+    Pop,
+    Add,
+    Sub,
+    Mul,
+    Dup,
+    Swap,
+    Over,
+    Jmp,
+    Jnz,
+    Print,
+    Halt,
+}
+
+struct Inst {
+    Op op;
+    int arg;
+}
+
+struct VM {
+    *Inst code;
+    int code_len;
+    *int stack;
+    int sp;
+    int ip;
+}
+
+extend VM {
+    func push(int val) {
+        self.stack[self.sp] = val;
+        self.sp += 1;
+    }
+
+    func pop() int {
+        self.sp -= 1;
+        return self.stack[self.sp];
+    }
+
+    func peek() int {
+        return self.stack[self.sp - 1];
+    }
+
+    func run() int {
+        while self.ip < self.code_len {
+            let Inst inst = self.code[self.ip];
+            self.ip += 1;
+
+            switch inst.op {
+                case Op::Push {
+                    self.push(inst.arg);
+                }
+                case Op::Pop {
+                    self.pop();
+                }
+                case Op::Add {
+                    let int b = self.pop();
+                    let int a = self.pop();
+                    self.push(a + b);
+                }
+                case Op::Sub {
+                    let int b = self.pop();
+                    let int a = self.pop();
+                    self.push(a - b);
+                }
+                case Op::Mul {
+                    let int b = self.pop();
+                    let int a = self.pop();
+                    self.push(a * b);
+                }
+                case Op::Dup {
+                    self.push(self.peek());
+                }
+                case Op::Swap {
+                    let int b = self.pop();
+                    let int a = self.pop();
+                    self.push(b);
+                    self.push(a);
+                }
+                case Op::Over {
+                    self.push(self.stack[self.sp - 2]);
+                }
+                case Op::Jmp {
+                    self.ip = inst.arg;
+                }
+                case Op::Jnz {
+                    let int cond = self.pop();
+                    if cond != 0 {
+                        self.ip = inst.arg;
+                    }
+                }
+                case Op::Print {
+                    io::println("[VM OUT] " + self.peek().to_str());
+                }
+                case Op::Halt {
+                    if self.sp > 0 { return self.peek(); }
+                    return 0;
+                }
+            }
+        }
+        if self.sp > 0 { return self.peek(); }
+        return 0;
+    }
+}
+
+func emit(*Inst code, *int count, Op op, int arg = 0) {
+    code[*count] = Inst { op: op, arg: arg };
+    *count += 1;
+}
+
 func main() int {
+    let *Inst program = mem::alloc(sizeof(Inst) * 32);
+    let int len = 0;
+
+    // Computes 5! (1 * 2 * 3 * 4 * 5 = 120)
+    // Stack holds: [acc, counter]
+    emit(program, &len, Op::Push, 1);     // 0: acc = 1
+    emit(program, &len, Op::Push, 5);     // 1: n = 5
+
+    // Loop start (IP = 2):
+    emit(program, &len, Op::Dup);         // 2: [acc, n, n]
+    emit(program, &len, Op::Jnz, 6);      // 3: if n != 0 -> jump to 6
+    emit(program, &len, Op::Pop);         // 4: pop 0 -> [acc]
+    emit(program, &len, Op::Halt);        // 5: halt with acc on top
+
+    // Loop body (IP = 6): stack is [acc, n]
+    emit(program, &len, Op::Over);        // 6:  [acc, n, acc]
+    emit(program, &len, Op::Over);        // 7:  [acc, n, acc, n]
+    emit(program, &len, Op::Mul);         // 8:  [acc, n, acc * n]
+    emit(program, &len, Op::Print);       // 9:  print running product (5, 20, 60, 120, 120)
+    emit(program, &len, Op::Swap);        // 10: [acc, acc * n, n]
+    emit(program, &len, Op::Push, 1);     // 11: [acc, acc * n, n, 1]
+    emit(program, &len, Op::Sub);         // 12: [acc, acc * n, n - 1]
+    emit(program, &len, Op::Jmp, 2);      // 13: jump back to loop check
+
+    let *int stack = mem::alloc(sizeof(int) * 256);
+    let VM vm = VM {
+        code: program,
+        code_len: len,
+        stack: stack,
+        sp: 0,
+        ip: 0,
+    };
+
+    let int result = vm.run();
+    io::println("Final top of stack = " + result.to_str());
+
+    mem::dealloc(program);
+    mem::dealloc(stack);
     return 0;
 }

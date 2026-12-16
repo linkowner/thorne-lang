@@ -33,6 +33,7 @@ private:
 
     // --- Declarations & Statements ---
     void declare_func(const ast::FuncDecl& func);
+    void declare_enum(const ast::EnumDecl& ed);
 
     void check_func_decl(ast::FuncDecl& func);
     void check_var_decl(ast::VarDecl& decl);
@@ -45,6 +46,7 @@ private:
     void check_while(ast::WhileStmt& stmt);
     void check_for(ast::ForStmt& stmt);
     void check_loop(ast::LoopStmt& stmt);
+    void check_switch(ast::SwitchStmt& stmt);
 
     // --- Struct & Composite Helpers ---
     bool is_valid_type(const ast::Type& type, SourceLocation loc);
@@ -62,7 +64,7 @@ private:
     ast::Type check_binary(ast::BinaryExpr& expr);
     ast::Type check_call(ast::CallExpr& expr);
     ast::Type check_cast(ast::CastExpr& expr);
-
+    ast::Type check_sizeof(ast::SizeofExpr& expr);
 public:
     explicit TypeChecker(DiagnosticEngine& diagnostics) 
         : diagnostics(diagnostics) {}

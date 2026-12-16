@@ -28,6 +28,7 @@ private:
         std::string mangled_name;
         std::vector<bool> ref_params;
         std::vector<const ast::Expr*> default_inits;
+        llvm::Type* sret_type = nullptr; // Non-null when extern "C" returns struct > 8 bytes on Win64
     };
 
     struct VarSlot {
@@ -38,7 +39,8 @@ private:
     };
 
     std::vector<std::unordered_map<std::string, VarSlot>> locals;
-    
+
+    std::unordered_map<std::string, std::unordered_map<std::string, int64_t>> enum_values;
     std::unordered_map<std::string, llvm::GlobalVariable*> globals;
     std::unordered_map<std::string, llvm::StructType*> struct_types;
     std::unordered_map<std::string, std::unordered_map<std::string, unsigned>> struct_field_indices;
@@ -54,6 +56,7 @@ private:
     llvm::Type* to_llvm_type(const ast::Type& type);
     llvm::AllocaInst* create_entry_alloca(llvm::Function* func, const std::string& name, llvm::Type* type);
     llvm::Value* get_lvalue_ptr(const ast::Expr& expr);
+    llvm::Type* get_win64_sret_type(const ast::FuncDecl& func);
 
     // --- Declarations & Statements ---
     void declare_func(const ast::FuncDecl& func);
@@ -68,6 +71,7 @@ private:
     void gen_while(const ast::WhileStmt& stmt);
     void gen_for(const ast::ForStmt& stmt);
     void gen_loop(const ast::LoopStmt& stmt);
+    void gen_switch(const ast::SwitchStmt& stmt);
 
     // --- Expressions ---
     llvm::Value* gen_expr(const ast::Expr& expr);
@@ -79,6 +83,7 @@ private:
     llvm::Value* gen_binary(const ast::BinaryExpr& expr);
     llvm::Value* gen_call(const ast::CallExpr& expr);
     llvm::Value* gen_cast(const ast::CastExpr& expr);
+    llvm::Value* gen_sizeof(const ast::SizeofExpr& expr);
     llvm::Value* gen_array_literal(const ast::ArrayLiteralExpr& expr);
     llvm::Value* gen_index(const ast::IndexExpr& expr);
     llvm::Value* gen_struct_init(const ast::StructInitExpr& expr);

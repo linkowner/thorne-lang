@@ -106,16 +106,24 @@ private:
     std::unique_ptr<ast::Stmt> parse_break();
     std::unique_ptr<ast::Stmt> parse_continue();
 
+    std::unique_ptr<ast::Stmt> parse_switch_stmt();
+
     // --- Declarations ---
     std::string parse_qualified_name();
     void parse_namespace_decl(ast::Program& program, const std::string& prefix);
     void parse_extend_decl(ast::Program& program, const std::string& ns_prefix);
     ast::LoadDecl parse_load_decl();
+
     ast::VarDecl parse_var_decl(bool is_const);
+
     ast::Param parse_param();
     ast::FuncDecl parse_func_decl();
     ast::StructDecl parse_struct_decl();
+
+    ast::EnumDecl parse_enum_decl();
+
     ast::FuncDecl parse_extern_decl();
+    ast::FuncDecl parse_export_decl();
 public:
     Parser(std::vector<Token>& tokens, DiagnosticEngine& diagnostics)
         : tokens(std::move(tokens)), diagnostics(diagnostics) {}

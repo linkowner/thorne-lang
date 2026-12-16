@@ -42,7 +42,9 @@ struct TypeNode {
     std::string name;
     std::shared_ptr<const TypeNode> inner;                    // arrays, refs, ptrs
     std::vector<std::shared_ptr<const TypeNode>> param_types; // parameter types for Func
+    std::vector<std::shared_ptr<const TypeNode>> type_args;   // generic type arguments: Vec<int, str>
     std::size_t array_size = 0;                               // fixed-size arrays: [T; N]
+    std::string array_size_param;                             // generic array length param: [T; N] -> "N"
 };
 using Type = std::shared_ptr<const TypeNode>;
 
@@ -63,14 +65,23 @@ inline Type make_ref(Type inner) {
     return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Ref, .inner = std::move(inner)});
 }
 // Arrays
-inline Type make_array(Type inner, std::size_t size = 0) {
+inline Type make_array(Type inner, std::size_t size = 0, std::string size_param = {}) {
     assert(inner && "array element type must be non-null");
-    return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Array, .inner = std::move(inner), .array_size = size});
+    return std::make_shared<TypeNode>(TypeNode{
+        .kind = TypeKind::Array,
+        .inner = std::move(inner),
+        .array_size = size,
+        .array_size_param = std::move(size_param)
+    });
 }
 // Custom
-inline Type make_custom(std::string name) {
+inline Type make_custom(std::string name, std::vector<Type> type_args = {}) {
     assert(!name.empty() && "custom type name must be non-empty");
-    return std::make_shared<TypeNode>(TypeNode{.kind = TypeKind::Custom, .name = std::move(name)});
+    return std::make_shared<TypeNode>(TypeNode{
+        .kind = TypeKind::Custom,
+        .name = std::move(name),
+        .type_args = std::move(type_args)
+    });
 }
 // Func
 inline Type make_func(std::vector<Type> params, Type ret) {
@@ -83,18 +94,23 @@ inline Type make_func(std::vector<Type> params, Type ret) {
 }
 
 inline bool same_type(const Type& a, const Type& b) {
-    if (a == b) return true;
-    if (!a || !b) return false;
-    if (a->kind != b->kind || a->name != b->name || a->array_size != b->array_size) return false;
-    if (a->param_types.size() != b->param_types.size()) return false;
-    for (std::size_t i = 0; i < a->param_types.size(); ++i) {
-        if (!same_type(a->param_types[i], b->param_types[i])) return false;
+    if(a == b) return true;
+    if(!a || !b) return false;
+    if(a->kind != b->kind || a->name != b->name ||
+        a->array_size != b->array_size || a->array_size_param != b->array_size_param) return false;
+    if(a->param_types.size() != b->param_types.size()) return false;
+    for(std::size_t i = 0; i < a->param_types.size(); ++i) {
+        if(!same_type(a->param_types[i], b->param_types[i])) return false;
+    }
+    if(a->type_args.size() != b->type_args.size()) return false;
+    for(std::size_t i = 0; i < a->type_args.size(); ++i) {
+        if(!same_type(a->type_args[i], b->type_args[i])) return false;
     }
     return same_type(a->inner, b->inner);
 }
 
 inline std::string type_key(const Type& t) {
-    if (!t) return "<null>";
+    if(!t) return "<null>";
     switch (t->kind) {
         case TypeKind::Void:    return "void";
         case TypeKind::Int32:   return "i32";
@@ -106,12 +122,23 @@ inline std::string type_key(const Type& t) {
         case TypeKind::Str:     return "str";
         case TypeKind::Ptr:     return "*" + type_key(t->inner);
         case TypeKind::Ref:     return "&" + type_key(t->inner);
-        case TypeKind::Array:   return "[" + type_key(t->inner) + "; " + std::to_string(t->array_size) + "]";
-        case TypeKind::Custom:  return t->name;
+        case TypeKind::Array: {
+            std::string len_str = t->array_size_param.empty() ? std::to_string(t->array_size) : t->array_size_param;
+            return "[" + type_key(t->inner) + "; " + len_str + "]";
+        }
+        case TypeKind::Custom: {
+            if(t->type_args.empty()) return t->name;
+            std::string s = t->name + "<";
+            for(std::size_t i = 0; i < t->type_args.size(); ++i) {
+                if(i > 0) s += ", ";
+                s += type_key(t->type_args[i]);
+            }
+            return s + ">";
+        }
         case TypeKind::Func: {
             std::string s = "func(";
-            for (std::size_t i = 0; i < t->param_types.size(); ++i) {
-                if (i > 0) s += ", ";
+            for(std::size_t i = 0; i < t->param_types.size(); ++i) {
+                if(i > 0) s += ", ";
                 s += type_key(t->param_types[i]);
             }
             return s + ")";
@@ -180,14 +207,16 @@ struct CastExpr : Expr {
           expr(std::move(expr)) {}
 };
 
-
 struct CallExpr : Expr {
     std::unique_ptr<Expr> callee;
     std::vector<std::unique_ptr<Expr>> args;
+    std::vector<Type> type_args;
     
-    explicit CallExpr(std::unique_ptr<Expr> callee, std::vector<std::unique_ptr<Expr>> args) 
+    explicit CallExpr(std::unique_ptr<Expr> callee, std::vector<std::unique_ptr<Expr>> args,
+                      std::vector<Type> type_args = {}) 
         : callee(std::move(callee)), 
-          args(std::move(args)) {}
+          args(std::move(args)),
+          type_args(std::move(type_args)) {}
 };
 
 // [1, 2, 3]
@@ -218,10 +247,13 @@ struct FieldInit {
 struct StructInitExpr : Expr {
     std::string struct_name;
     std::vector<FieldInit> fields;
+    std::vector<Type> type_args;
 
-    explicit StructInitExpr(std::string struct_name, std::vector<FieldInit> fields)
+    explicit StructInitExpr(std::string struct_name, std::vector<FieldInit> fields,
+                            std::vector<Type> type_args = {})
         : struct_name(std::move(struct_name)),
-          fields(std::move(fields)) {}
+          fields(std::move(fields)),
+          type_args(std::move(type_args)) {}
 };
 
 // obj.member
@@ -234,6 +266,12 @@ struct MemberExpr : Expr {
     explicit MemberExpr(std::unique_ptr<Expr> object, std::string member)
         : object(std::move(object)),
           member(std::move(member)) {}
+};
+
+struct SizeofExpr : Expr {
+    Type target_type;
+    explicit SizeofExpr(Type target_type)
+        : target_type(std::move(target_type)) {}
 };
 
 // --- Statements ---
@@ -314,6 +352,24 @@ struct ForStmt : Stmt {
 struct BreakStmt : Stmt {};
 struct ContinueStmt : Stmt {};
 
+struct SwitchCase {
+    std::vector<std::unique_ptr<Expr>> patterns; // Empty when is_default == true
+    BlockStmt body;
+    bool is_default = false;
+    SourceLocation loc;
+
+    SwitchCase(std::vector<std::unique_ptr<Expr>> patterns, BlockStmt body, bool is_default = false, SourceLocation loc = {})
+        : patterns(std::move(patterns)), body(std::move(body)), is_default(is_default), loc(loc) {}
+};
+
+struct SwitchStmt : Stmt {
+    std::unique_ptr<Expr> target;
+    std::vector<SwitchCase> cases;
+
+    SwitchStmt(std::unique_ptr<Expr> target, std::vector<SwitchCase> cases)
+        : target(std::move(target)), cases(std::move(cases)) {}
+};
+
 // --- Declarations ---
 struct LoadDecl: Stmt {
     std::string target;
@@ -333,11 +389,34 @@ struct StructField {
 struct StructDecl : Stmt {
     std::string name;
     std::vector<StructField> fields;
+    std::vector<std::string> type_params;
 
-    explicit StructDecl(std::string name, std::vector<StructField> fields)
+    explicit StructDecl(std::string name, std::vector<StructField> fields,
+                        std::vector<std::string> type_params = {})
         : name(std::move(name)),
-          fields(std::move(fields)) {}
+          fields(std::move(fields)),
+          type_params(std::move(type_params)) {}
 };
+
+struct EnumVariant {
+    std::string name;
+    int64_t value = 0;
+    bool has_value = false;
+    SourceLocation loc;
+
+    EnumVariant(std::string name, int64_t value, bool has_value = false, SourceLocation loc = {})
+        : name(std::move(name)), value(value), has_value(has_value), loc(loc) {}
+};
+
+struct EnumDecl {
+    std::string name;
+    std::vector<EnumVariant> variants;
+    SourceLocation loc;
+
+    EnumDecl(std::string name, std::vector<EnumVariant> variants, SourceLocation loc = {})
+        : name(std::move(name)), variants(std::move(variants)), loc(loc) {}
+};
+
 
 struct VarDecl : Stmt {
     std::string name;
@@ -360,20 +439,26 @@ struct FuncDecl : Stmt {
     BlockStmt body;
     bool is_extern = false;
     bool is_variadic = false;
+    bool is_export_c = false;
+    std::vector<std::string> type_params;
 
     explicit FuncDecl(std::string name, std::vector<Param> params, Type return_type, BlockStmt body,
-                      bool is_extern = false, bool is_variadic = false)
+                      bool is_extern = false, bool is_variadic = false, bool is_export_c = false,
+                      std::vector<std::string> type_params = {})
         : name(std::move(name)),
           params(std::move(params)),
           return_type(std::move(return_type)),
           body(std::move(body)),
           is_extern(is_extern),
-          is_variadic(is_variadic) {}
+          is_variadic(is_variadic),
+          is_export_c(is_export_c),
+          type_params(std::move(type_params)) {}
 };
 
 // --- Program ---
 struct Program {
     std::vector<LoadDecl> loads;
+    std::vector<EnumDecl> enums;
     std::vector<StructDecl> structs;
     std::vector<VarDecl> globals;
     std::vector<FuncDecl> functions;

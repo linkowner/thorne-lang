@@ -22,9 +22,9 @@ namespace lang {
 // --- Helpers ---
 void Lexer::skip_whitespace() {
     while (!is_at_end()) {
-        if (std::isspace(static_cast<unsigned char>(peek()))) {
+        if(std::isspace(static_cast<unsigned char>(peek()))) {
             next();
-        } else if (peek() == '/' && peek(1) == '/') {
+        } else if(peek() == '/' && peek(1) == '/') {
             while (peek() != '\n' && !is_at_end()) {
                 next();
             }
@@ -56,8 +56,10 @@ TokenType Lexer::get_keyword(string_view keyword) const {
     static const unordered_map<string_view, TokenType> keywords = {
         // Utils
         {"load", TokenType::Load},
-        {"extern", TokenType::Extern},
         {"extend", TokenType::Extend},
+
+        {"extern", TokenType::Extern},
+        {"export", TokenType::Export},
 
         // Keywords
         {"for", TokenType::For},
@@ -66,13 +68,21 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         {"loop", TokenType::Loop},
         {"while", TokenType::While},
 
-        {"if", TokenType::If},
-        {"else", TokenType::Else},
-
         {"break", TokenType::Break},
         {"continue", TokenType::Continue},
 
+        {"if", TokenType::If},
+        {"else", TokenType::Else},
+
         {"return", TokenType::Return},
+
+        {"enum", TokenType::Enum},
+        
+        {"switch", TokenType::Switch},
+        {"case", TokenType::Case},
+        {"default", TokenType::Default},
+
+        {"sizeof", TokenType::Sizeof},
 
         // Declarations
         {"let",   TokenType::Let},
@@ -154,7 +164,7 @@ Token Lexer::scan_token() {
             return make_token(TokenType::StrLiteral);
         }
         case '\'': {
-            if (is_at_end() || peek() == '\'') {
+            if(is_at_end() || peek() == '\'') {
                 return error_token("Empty char literal");
             }
             if(peek() == '\\') {
@@ -172,49 +182,49 @@ Token Lexer::scan_token() {
         case ',': return make_token(TokenType::Comma);
         
         case '=':
-            if (peek() == '=') { next(); return make_token(TokenType::EqualEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::EqualEqual); }
             return make_token(TokenType::Equal);
 
         case '!':
-            if (peek() == '=') { next(); return make_token(TokenType::BangEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::BangEqual); }
             return make_token(TokenType::Bang);
         
         case '+':
-            if (peek() == '+') { next(); return make_token(TokenType::PlusPlus); }
-            if (peek() == '=') { next(); return make_token(TokenType::PlusEqual); }
+            if(peek() == '+') { next(); return make_token(TokenType::PlusPlus); }
+            if(peek() == '=') { next(); return make_token(TokenType::PlusEqual); }
             return make_token(TokenType::Plus);
         case '-':
-            if (peek() == '-') { next(); return make_token(TokenType::MinusMinus); }
-            if (peek() == '=') { next(); return make_token(TokenType::MinusEqual); }
+            if(peek() == '-') { next(); return make_token(TokenType::MinusMinus); }
+            if(peek() == '=') { next(); return make_token(TokenType::MinusEqual); }
             return make_token(TokenType::Minus);
         case '*':
-            if (peek() == '=') { next(); return make_token(TokenType::StarEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::StarEqual); }
             return make_token(TokenType::Star);
         case '/':
-            if (peek() == '=') { next(); return make_token(TokenType::SlashEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::SlashEqual); }
             return make_token(TokenType::Slash);
         case '%':
-            if (peek() == '=') { next(); return make_token(TokenType::PercentEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::PercentEqual); }
             return make_token(TokenType::Percent);
 
         case '<':
-            if (peek() == '=') { next(); return make_token(TokenType::LessEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::LessEqual); }
             return make_token(TokenType::Less);
         case '>':
-            if (peek() == '=') { next(); return make_token(TokenType::GreaterEqual); }
+            if(peek() == '=') { next(); return make_token(TokenType::GreaterEqual); }
             return make_token(TokenType::Greater);
         case '.':
-            if (peek() == '.') {
+            if(peek() == '.') {
                 next();
-                if (peek() == '.') { next(); return make_token(TokenType::Ellipsis); }
+                if(peek() == '.') { next(); return make_token(TokenType::Ellipsis); }
                 return make_token(TokenType::DotDot);
             }
             return make_token(TokenType::Dot);
         case '&':
-            if (peek() == '&') { next(); return make_token(TokenType::AmpersandAmpersand); }
+            if(peek() == '&') { next(); return make_token(TokenType::AmpersandAmpersand); }
             return make_token(TokenType::Ampersand);
         case '|':
-            if (peek() == '|') { next(); return make_token(TokenType::PipePipe); }
+            if(peek() == '|') { next(); return make_token(TokenType::PipePipe); }
             break;
 
         case '(': return make_token(TokenType::LParen);
@@ -227,7 +237,7 @@ Token Lexer::scan_token() {
         case '}': return make_token(TokenType::RBrace);
         
         case ':':
-            if (peek() == ':') { next(); return make_token(TokenType::ColonColon); }
+            if(peek() == ':') { next(); return make_token(TokenType::ColonColon); }
             return make_token(TokenType::Colon);
         case ';': return make_token(TokenType::Semicolon);
     }

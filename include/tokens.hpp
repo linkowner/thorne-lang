@@ -8,17 +8,23 @@ namespace lang {
 
 enum class TokenType {
     // Utils
-    Load, Extern, Extend,
+    Load, Extend,
+    Extern, Export,
      
     // Keywords
-    Let, Const, Func, Struct,
-    Namespace,
+    Let, Const, Func,
+    Struct, Namespace,
 
     For, In,
     While, Loop,
     Continue, Break,
     If, Else,
     Return,
+
+    Enum,
+    Switch, Case, Default,
+
+    Sizeof,
 
     // Types 
     Void,

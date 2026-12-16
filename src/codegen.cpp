@@ -54,6 +54,9 @@ llvm::Type* Codegen::to_llvm_type(const ast::Type& type) {
         case Array:
             return llvm::ArrayType::get(to_llvm_type(type->inner), type->array_size);
         case Custom: {
+            if(enum_values.count(type->name)) {
+                return builder.getInt64Ty();
+            }
             auto it = struct_types.find(type->name);
             return it != struct_types.end() ? it->second : builder.getVoidTy();
         }
@@ -115,6 +118,22 @@ llvm::Value* Codegen::get_lvalue_ptr(const ast::Expr& expr) {
     }
     return nullptr;
 }
+llvm::Type* Codegen::get_win64_sret_type(const ast::FuncDecl& func) {
+#ifdef _WIN32
+    if(!func.is_extern || !func.return_type || func.return_type->kind != ast::TypeKind::Custom) {
+        return nullptr;
+    }
+    llvm::Type* ret_ty = to_llvm_type(func.return_type);
+    if(ret_ty && ret_ty->isStructTy() &&
+        module->getDataLayout().getTypeAllocSize(ret_ty) > 8) {
+        return ret_ty;
+    }
+#else
+    (void)func;
+#endif
+    return nullptr;
+}
+
 
 
 // --- Declarations & Statements ---
@@ -122,9 +141,16 @@ void Codegen::declare_func(const ast::FuncDecl& func) {
     vector<llvm::Type*> param_types;
     FuncMeta meta;
     meta.mangled_name = Mangler::mangle_func(func, scope_path);
+    meta.sret_type = get_win64_sret_type(func);
+
+    std::size_t extra = meta.sret_type ? 1 : 0;
     meta.ref_params.reserve(func.params.size());
     meta.default_inits.reserve(func.params.size());
-    param_types.reserve(func.params.size());
+    param_types.reserve(func.params.size() + extra);
+
+    if(meta.sret_type) {
+        param_types.push_back(llvm::PointerType::getUnqual(context));
+    }
 
     for(const auto& param : func.params) {
         param_types.push_back(to_llvm_type(param.type));
@@ -132,9 +158,15 @@ void Codegen::declare_func(const ast::FuncDecl& func) {
         meta.default_inits.push_back(param.init.get());
     }
 
-    auto* ret_type = to_llvm_type(func.return_type);
+    auto* ret_type = meta.sret_type ? builder.getVoidTy() : to_llvm_type(func.return_type);
     auto* func_type = llvm::FunctionType::get(ret_type, param_types, func.is_variadic);
-    llvm::Function::Create(func_type, llvm::Function::ExternalLinkage, meta.mangled_name, module.get());
+    llvm::Function* fn = llvm::Function::Create(func_type, llvm::Function::ExternalLinkage, meta.mangled_name, module.get());
+
+    if(meta.sret_type) {
+        llvm::AttrBuilder ab(context);
+        ab.addStructRetAttr(meta.sret_type);
+        fn->addParamAttrs(0, ab);
+    }
 
     funcs[func.name] = move(meta);
 }
@@ -165,7 +197,7 @@ void Codegen::gen_func(const ast::FuncDecl& func) {
     enter_scope();
 
     std::size_t idx = 0;
-    for (auto& arg : llvm_func->args()) {
+    for(auto& arg : llvm_func->args()) {
         const auto& param = func.params[idx++];
         arg.setName(param.name);
         llvm::Type* param_t = to_llvm_type(param.type);
@@ -250,16 +282,18 @@ void Codegen::gen_block(const ast::BlockStmt& block, bool create_scope) {
 }
 
 void Codegen::gen_stmt(const ast::Stmt& stmt) {
-    if(auto* v  = dynamic_cast<const ast::VarDecl*>(&stmt))    return gen_var_decl(*v);
-    if(auto* fn = dynamic_cast<const ast::FuncDecl*>(&stmt))   { declare_func(*fn); return gen_func(*fn); }
-    if(auto* b  = dynamic_cast<const ast::BlockStmt*>(&stmt))  return gen_block(*b, true);
-    if(auto* a  = dynamic_cast<const ast::AssignStmt*>(&stmt)) return gen_assign(*a);
-    if(auto* r  = dynamic_cast<const ast::ReturnStmt*>(&stmt)) return gen_return(*r);
-    if(auto* i  = dynamic_cast<const ast::IfStmt*>(&stmt))     return gen_if(*i);
-    if(auto* w  = dynamic_cast<const ast::WhileStmt*>(&stmt))  return gen_while(*w);
-    if(auto* f  = dynamic_cast<const ast::ForStmt*>(&stmt))    return gen_for(*f);
-    if(auto* l  = dynamic_cast<const ast::LoopStmt*>(&stmt))   return gen_loop(*l);
-    if(auto* e  = dynamic_cast<const ast::ExprStmt*>(&stmt))   { if(e->expr) gen_expr(*e->expr); return; }
+    if(auto* v  = dynamic_cast<const ast::VarDecl*>(&stmt))     return gen_var_decl(*v);
+    if(auto* fn = dynamic_cast<const ast::FuncDecl*>(&stmt))    { declare_func(*fn); return gen_func(*fn); }
+    if(auto* b  = dynamic_cast<const ast::BlockStmt*>(&stmt))   return gen_block(*b, true);
+    if(auto* a  = dynamic_cast<const ast::AssignStmt*>(&stmt))  return gen_assign(*a);
+    if(auto* r  = dynamic_cast<const ast::ReturnStmt*>(&stmt))  return gen_return(*r);
+    if(auto* i  = dynamic_cast<const ast::IfStmt*>(&stmt))      return gen_if(*i);
+    if(auto* w  = dynamic_cast<const ast::WhileStmt*>(&stmt))   return gen_while(*w);
+    if(auto* f  = dynamic_cast<const ast::ForStmt*>(&stmt))     return gen_for(*f);
+    if(auto* l  = dynamic_cast<const ast::LoopStmt*>(&stmt))    return gen_loop(*l);
+    if(auto* sw = dynamic_cast<const ast::SwitchStmt*>(&stmt)) return gen_switch(*sw);
+
+    if(auto* e  = dynamic_cast<const ast::ExprStmt*>(&stmt))    { if(e->expr) gen_expr(*e->expr); return; }
     if(dynamic_cast<const ast::BreakStmt*>(&stmt))    { if(!loop_stack.empty()) builder.CreateBr(loop_stack.back().second); return; }
     if(dynamic_cast<const ast::ContinueStmt*>(&stmt)) { if(!loop_stack.empty()) builder.CreateBr(loop_stack.back().first); return; }
 
@@ -441,6 +475,58 @@ void Codegen::gen_loop(const ast::LoopStmt& stmt) {
     builder.SetInsertPoint(end_bb);
 }
 
+void Codegen::gen_switch(const ast::SwitchStmt& stmt) {
+    llvm::Value* cond = gen_expr(*stmt.target);
+    if(!cond) return;
+
+    llvm::Function* fn = builder.GetInsertBlock()->getParent();
+    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(context, "sw.end", fn);
+    llvm::BasicBlock* default_bb = merge_bb;
+
+    vector<llvm::BasicBlock*> case_bbs;
+    case_bbs.reserve(stmt.cases.size());
+    for(std::size_t i = 0; i < stmt.cases.size(); ++i) {
+        auto* bb = llvm::BasicBlock::Create(context, stmt.cases[i].is_default ? "sw.default" : "sw.case", fn);
+        case_bbs.push_back(bb);
+        if(stmt.cases[i].is_default) default_bb = bb;
+    }
+
+    // Collect constant patterns while still in the pre-switch basic block
+    vector<vector<llvm::ConstantInt*>> case_consts(stmt.cases.size());
+    unsigned total_cases = 0;
+    for(std::size_t i = 0; i < stmt.cases.size(); ++i) {
+        if(stmt.cases[i].is_default) continue;
+        for(const auto& pat : stmt.cases[i].patterns) {
+            llvm::Value* pv = gen_expr(*pat);
+            if(auto* ci = llvm::dyn_cast_or_null<llvm::ConstantInt>(pv)) {
+                case_consts[i].push_back(ci);
+                ++total_cases;
+            }
+        }
+    }
+
+    llvm::SwitchInst* sw = builder.CreateSwitch(cond, default_bb, total_cases);
+    for(std::size_t i = 0; i < stmt.cases.size(); ++i) {
+        for(llvm::ConstantInt* ci : case_consts[i]) {
+            sw->addCase(ci, case_bbs[i]);
+        }
+    }
+
+    for(std::size_t i = 0; i < stmt.cases.size(); ++i) {
+        builder.SetInsertPoint(case_bbs[i]);
+        gen_block(stmt.cases[i].body, true);
+        if(!builder.GetInsertBlock()->hasTerminator()) {
+            builder.CreateBr(merge_bb);
+        }
+    }
+
+    if(merge_bb->use_empty()) {
+        merge_bb->eraseFromParent();
+    } else {
+        builder.SetInsertPoint(merge_bb);
+    }
+}
+
 // --- Expressions ---
 llvm::Value* Codegen::gen_expr(const ast::Expr& expr) {
     if(auto* lit  = dynamic_cast<const ast::LiteralExpr*>(&expr))      return gen_literal(*lit);
@@ -449,6 +535,8 @@ llvm::Value* Codegen::gen_expr(const ast::Expr& expr) {
     if(auto* bin  = dynamic_cast<const ast::BinaryExpr*>(&expr))       return gen_binary(*bin);
     if(auto* call = dynamic_cast<const ast::CallExpr*>(&expr))         return gen_call(*call);
     if(auto* cast = dynamic_cast<const ast::CastExpr*>(&expr))         return gen_cast(*cast);
+    if(auto* sz = dynamic_cast<const ast::SizeofExpr*>(&expr))         return gen_sizeof(*sz);
+
     if(auto* arr  = dynamic_cast<const ast::ArrayLiteralExpr*>(&expr)) return gen_array_literal(*arr);
     if(auto* idx  = dynamic_cast<const ast::IndexExpr*>(&expr))        return gen_index(*idx);
     if(auto* st   = dynamic_cast<const ast::StructInitExpr*>(&expr))   return gen_struct_init(*st);
@@ -492,6 +580,16 @@ llvm::Value* Codegen::gen_literal(const ast::LiteralExpr& expr) {
 }
 
 llvm::Value* Codegen::gen_var(const ast::VarExpr& expr) {
+    if(auto pos = expr.name.rfind("::"); pos != std::string::npos) {
+        std::string enum_name = expr.name.substr(0, pos);
+        std::string var_name = expr.name.substr(pos + 2);
+        if(auto eit = enum_values.find(enum_name); eit != enum_values.end()) {
+            if(auto vit = eit->second.find(var_name); vit != eit->second.end()) {
+                return builder.getInt64(vit->second);
+            }
+        }
+    }
+
     if(auto* slot = lookup_local(expr.name)) {
         if(slot->is_ref) {
             llvm::Value* ref_ptr = builder.CreateLoad(slot->type, slot->alloca, expr.name + "_ptr");
@@ -565,17 +663,17 @@ llvm::Value* Codegen::gen_unary(const ast::UnaryExpr& expr) {
 llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
     llvm::Value* lhs = gen_expr(*expr.left);
     llvm::Value* rhs = gen_expr(*expr.right);
-    if (!lhs || !rhs) return nullptr;
+    if(!lhs || !rhs) return nullptr;
 
     // Char and string concatenation
-    if (expr.op == TokenType::Plus && expr.type && expr.type->kind == ast::TypeKind::Str) {
+    if(expr.op == TokenType::Plus && expr.type && expr.type->kind == ast::TypeKind::Str) {
         auto* ptr_ty = llvm::PointerType::getUnqual(context);
         auto* i64_ty = llvm::Type::getInt64Ty(context);
         auto* i8_ty  = llvm::Type::getInt8Ty(context);
         auto* arr2_ty = llvm::ArrayType::get(i8_ty, 2);
 
         auto char_to_cstr = [&](llvm::Value* v, const char* name) -> llvm::Value* {
-            if (!v->getType()->isIntegerTy(8)) return v;
+            if(!v->getType()->isIntegerTy(8)) return v;
             llvm::Function* fn = builder.GetInsertBlock()->getParent();
             llvm::AllocaInst* tmp = create_entry_alloca(fn, name, arr2_ty);
             llvm::Value* p0 = builder.CreateConstInBoundsGEP2_64(arr2_ty, tmp, 0, 0);
@@ -606,7 +704,7 @@ llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
     }
 
     // String equality / inequality via strcmp
-    if ((expr.op == TokenType::EqualEqual || expr.op == TokenType::BangEqual) &&
+    if((expr.op == TokenType::EqualEqual || expr.op == TokenType::BangEqual) &&
         expr.left->type && expr.left->type->kind == ast::TypeKind::Str) {
         auto* ptr_ty = llvm::PointerType::getUnqual(context);
         auto* i32_ty = llvm::Type::getInt32Ty(context);
@@ -619,7 +717,7 @@ llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
             : builder.CreateICmpNE(cmp, zero, "strne");
     }
 
-    if (!lhs->getType()->isIntegerTy() && !lhs->getType()->isFloatingPointTy() && !lhs->getType()->isPointerTy()) {
+    if(!lhs->getType()->isIntegerTy() && !lhs->getType()->isFloatingPointTy() && !lhs->getType()->isPointerTy()) {
         diagnostics.report(
             Stage::Codegen,
             expr.loc,
@@ -657,6 +755,13 @@ llvm::Value* Codegen::gen_call(const ast::CallExpr& expr) {
                 vector<llvm::Value*> args;
                 args.reserve(callee->arg_size());
 
+                llvm::AllocaInst* sret_slot = nullptr;
+                if(meta.sret_type) {
+                    sret_slot = create_entry_alloca(
+                        builder.GetInsertBlock()->getParent(), "sret.tmp", meta.sret_type);
+                    args.push_back(sret_slot);
+                }
+
                 for(std::size_t i = 0; i < expr.args.size(); ++i) {
                     bool is_ref = (i < meta.ref_params.size() && meta.ref_params[i]);
                     llvm::Value* a = is_ref
@@ -674,6 +779,7 @@ llvm::Value* Codegen::gen_call(const ast::CallExpr& expr) {
                 }
 
                 // Fill in omitted trailing default arguments
+                std::size_t param_offset = meta.sret_type ? 1 : 0;
                 for(std::size_t i = expr.args.size(); i < meta.default_inits.size(); ++i) {
                     if(!meta.default_inits[i]) {
                         diagnostics.report(Stage::Codegen, expr.loc,
@@ -686,13 +792,18 @@ llvm::Value* Codegen::gen_call(const ast::CallExpr& expr) {
                             "internal: default argument produced no value", Severity::Error);
                         return nullptr;
                     }
-                    llvm::Type* param_ty = callee->getFunctionType()->getParamType(i);
+                    llvm::Type* param_ty = callee->getFunctionType()->getParamType(i + param_offset);
                     if(param_ty->isIntegerTy() && def_val->getType()->isIntegerTy() && param_ty != def_val->getType()) {
                         def_val = builder.CreateSExt(def_val, param_ty, "defsext");
                     } else if(param_ty->isFloatingPointTy() && def_val->getType()->isFloatingPointTy() && param_ty != def_val->getType()) {
                         def_val = builder.CreateFPExt(def_val, param_ty, "deffpext");
                     }
                     args.push_back(def_val);
+                }
+
+                if(meta.sret_type) {
+                    builder.CreateCall(callee, args);
+                    return builder.CreateLoad(meta.sret_type, sret_slot, "sret.val");
                 }
 
                 return callee->getReturnType()->isVoidTy()
@@ -752,7 +863,7 @@ llvm::Value* Codegen::gen_cast(const ast::CastExpr& expr) {
     }
 
     // Any scalar to str
-    if (dst_k == Str && src_k != Ptr) {
+    if(dst_k == Str && src_k != Ptr) {
         auto* ptr_ty = llvm::PointerType::getUnqual(context);
         auto* i64_ty = llvm::Type::getInt64Ty(context);
         auto* i32_ty = llvm::Type::getInt32Ty(context);
@@ -805,9 +916,9 @@ llvm::Value* Codegen::gen_cast(const ast::CastExpr& expr) {
     // Pointer / Str to Pointer / Str or Int to Pointer
     bool dst_ptr = (dst_k == Ptr || dst_k == Str);
     bool src_ptr = (src_k == Ptr || src_k == Str);
-    if (dst_ptr && src_ptr) return val;
-    if (dst_ptr && val->getType()->isIntegerTy()) return builder.CreateIntToPtr(val, dst_ty, "inttoptr");
-    if (src_ptr && dst_ty->isIntegerTy()) return builder.CreatePtrToInt(val, dst_ty, "ptrtoint");
+    if(dst_ptr && src_ptr) return val;
+    if(dst_ptr && val->getType()->isIntegerTy()) return builder.CreateIntToPtr(val, dst_ty, "inttoptr");
+    if(src_ptr && dst_ty->isIntegerTy()) return builder.CreatePtrToInt(val, dst_ty, "ptrtoint");
 
 
     // Numeric to Numeric
@@ -843,6 +954,11 @@ llvm::Value* Codegen::gen_cast(const ast::CastExpr& expr) {
     return val;
 }
 
+llvm::Value* Codegen::gen_sizeof(const ast::SizeofExpr& expr) {
+    llvm::Type* ty = to_llvm_type(expr.target_type);
+    uint64_t bytes = module->getDataLayout().getTypeAllocSize(ty);
+    return builder.getInt64(static_cast<int64_t>(bytes));
+}
 
 llvm::Value* Codegen::gen_array_literal(const ast::ArrayLiteralExpr& expr) {
     llvm::Function* func = builder.GetInsertBlock()->getParent();
@@ -906,6 +1022,20 @@ llvm::Value* Codegen::gen_member(const ast::MemberExpr& expr) {
 
 // --- Codegen ---
 void Codegen::generate(const ast::Program& program, const vector<const ast::Program*>& imports) {
+    // Register enums
+    for(const auto* imp : imports) {
+        for(const auto& ed : imp->enums) {
+            for(const auto& v : ed.variants) {
+                enum_values[ed.name][v.name] = v.value;
+            }
+        }
+    }
+    for(const auto& ed : program.enums) {
+        for(const auto& v : ed.variants) {
+            enum_values[ed.name][v.name] = v.value;
+        }
+    }
+
     // Register struct types (imported + local)
     auto register_struct = [&](const ast::StructDecl& s) {
         if(struct_types.contains(s.name)) return;
@@ -952,8 +1082,8 @@ void Codegen::generate(const ast::Program& program, const vector<const ast::Prog
 
     // Declare local functions, define local globals, and generate local function bodies
     for(const auto& func : program.functions) declare_func(func);
-    for(const auto& global : program.globals)  gen_global(global);
-    for(const auto& func : program.functions)  gen_func(func);
+    for(const auto& global : program.globals) gen_global(global);
+    for(const auto& func : program.functions) gen_func(func);
 }
 void Codegen::print_ir() const {
     module->print(llvm::outs(), nullptr);

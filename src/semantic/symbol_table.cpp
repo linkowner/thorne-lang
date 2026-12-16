@@ -26,14 +26,14 @@ bool SymbolTable::define_var(const string& name, VarSymbol symbol) {
     return true;
 }
 const VarSymbol* SymbolTable::lookup_var(const std::string& name) const {
-    for (std::size_t i = scopes.size(); i-- > 0;) {
+    for(std::size_t i = scopes.size(); i-- > 0;) {
         auto found = scopes[i].vars.find(name);
-        if (found != scopes[i].vars.end()) return &found->second;
-        if (scopes[i].is_function_boundary) break;
+        if(found != scopes[i].vars.end()) return &found->second;
+        if(scopes[i].is_function_boundary) break;
     }
-    if (scopes.size() > 1) {
+    if(scopes.size() > 1) {
         auto found = scopes[0].vars.find(name);
-        if (found != scopes[0].vars.end()) return &found->second;
+        if(found != scopes[0].vars.end()) return &found->second;
     }
     return nullptr;
 }
@@ -45,9 +45,9 @@ bool SymbolTable::define_func(const string& name, FuncSymbol symbol) {
     return true;
 }
 const FuncSymbol* SymbolTable::lookup_func(const string& name) const {
-    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+    for(auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
         auto found = it->funcs.find(string(name));
-        if (found != it->funcs.end()) return &found->second;
+        if(found != it->funcs.end()) return &found->second;
     }
     return nullptr;
 }

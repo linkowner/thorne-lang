@@ -13,59 +13,69 @@ namespace lang {
 
 void TypeChecker::check(ast::Program& program, const std::vector<const ast::Program*>& imports) {
     // Register struct names (imported + local)
-    for (const auto* imp : imports) {
-        for (const auto& s : imp->structs) {
+    for(const auto* imp : imports) {
+        for(const auto& s : imp->structs) {
             StructSymbol sym;
             sym.name = s.name;
             sym.loc = s.loc;
             symbols.define_struct(s.name, std::move(sym));
         }
     }
-    for (const auto& s : program.structs) {
+    for(const auto& s : program.structs) {
         StructSymbol sym;
         sym.name = s.name;
         sym.loc = s.loc;
-        if (!symbols.define_struct(s.name, std::move(sym))) {
+        if(!symbols.define_struct(s.name, std::move(sym))) {
             error(s.loc, "Redefinition of struct '" + s.name + "'");
         }
     }
 
+    // Register enums (imported + local)
+    for(const auto* imp : imports) {
+        for(const auto& ed : imp->enums) {
+            declare_enum(ed);
+        }
+    }
+    for(const auto& ed : program.enums) {
+        declare_enum(ed);
+    }
+
     // Validate struct fields (imported + local)
-    for (const auto* imp : imports) {
-        for (const auto& s : imp->structs) {
+    for(const auto* imp : imports) {
+        for(const auto& s : imp->structs) {
             check_struct_decl(s);
         }
     }
-    for (const auto& s : program.structs) {
+    for(const auto& s : program.structs) {
         check_struct_decl(s);
     }
 
     // Register top-level funcs (imported + local)
-    for (const auto* imp : imports) {
-        for (const auto& func : imp->functions) {
+    for(const auto* imp : imports) {
+        for(const auto& func : imp->functions) {
             declare_func(func);
         }
     }
-    for (const auto& func : program.functions) {
+    for(const auto& func : program.functions) {
         declare_func(func);
     }
 
     // Register imported global vars (types only)
-    for (const auto* imp : imports) {
-        for (const auto& global : imp->globals) {
-            if (global.type) {
+    for(const auto* imp : imports) {
+        for(const auto& global : imp->globals) {
+            if(global.type) {
                 symbols.define_var(global.name, VarSymbol{global.type, global.is_const, global.loc});
             }
         }
     }
 
     // Local global vars
-    for (auto& global : program.globals) {
+    for(auto& global : program.globals) {
         check_var_decl(global);
     }
 
     // Local func bodies
-    for (auto& func : program.functions) {
+    for(auto& func : program.functions) {
         check_func_decl(func);
     }
 }
@@ -96,15 +106,15 @@ bool TypeChecker::is_bool(const ast::Type& type) const {
     return type && (type->kind == Bool);
 }
 bool TypeChecker::is_assignable(const ast::Type& target, const ast::Type& value) const {
-    if (!target || !value) return false;
-    if (ast::same_type(target, value)) return true;
+    if(!target || !value) return false;
+    if(ast::same_type(target, value)) return true;
 
     using enum ast::TypeKind;
-    if (target->kind == Int64 && value->kind == Int32) return true;
-    if (target->kind == Float64 && value->kind == Float32) return true;
+    if(target->kind == Int64 && value->kind == Int32) return true;
+    if(target->kind == Float64 && value->kind == Float32) return true;
 
-    if (target->kind == Ptr && value->kind == Ptr) {
-        if ((target->inner && target->inner->kind == Void) ||
+    if(target->kind == Ptr && value->kind == Ptr) {
+        if((target->inner && target->inner->kind == Void) ||
             (value->inner && value->inner->kind == Void)) {
             return true;
         }
@@ -136,8 +146,8 @@ string TypeChecker::type_name(const ast::Type& type) const {
 
         case Func: {
             std::string sig = "func(";
-            for (std::size_t i = 0; i < type->param_types.size(); ++i) {
-                if (i > 0) sig += ", ";
+            for(std::size_t i = 0; i < type->param_types.size(); ++i) {
+                if(i > 0) sig += ", ";
                 sig += type_name(type->param_types[i]);
             }
             sig += ") " + type_name(type->inner);
@@ -155,16 +165,17 @@ void TypeChecker::declare_func(const ast::FuncDecl& func) {
     FuncSymbol symbol;
     symbol.return_type = func.return_type;
     symbol.is_variadic = func.is_variadic;
+    symbol.is_extern = func.is_extern;
     symbol.loc = func.loc;
 
     bool saw_default = false;
-    for (const auto& param : func.params) {
-        if (!param.type) {
+    for(const auto& param : func.params) {
+        if(!param.type) {
             error(param.loc, "Parameter '" + param.name + "' must have an explicit type");
         }
-        if (param.init) {
+        if(param.init) {
             saw_default = true;
-        } else if (saw_default) {
+        } else if(saw_default) {
             error(param.loc, "Non-default parameter '" + param.name + "' cannot follow default parameter");
         } else {
             symbol.required_params++;
@@ -172,15 +183,50 @@ void TypeChecker::declare_func(const ast::FuncDecl& func) {
         symbol.param_types.push_back(param.type);
     }
 
-    if (!symbols.define_func(func.name, move(symbol))) {
+    if(const FuncSymbol* existing = symbols.lookup_func(func.name)) {
+        bool matching_extern = func.is_extern && existing->is_extern &&
+                               func.is_variadic == existing->is_variadic &&
+                               ast::same_type(func.return_type, existing->return_type) &&
+                               symbol.param_types.size() == existing->param_types.size();
+        if(matching_extern) {
+            for(std::size_t i = 0; i < symbol.param_types.size(); ++i) {
+                if(!ast::same_type(symbol.param_types[i], existing->param_types[i])) {
+                    matching_extern = false;
+                    break;
+                }
+            }
+        }
+        if(matching_extern) {
+            return; // Identical extern "C" declaration across modules is valid
+        }
+
         error(func.loc, "Redefinition of function '" + func.name + "'");
+        return;
+    }
+
+    symbols.define_func(func.name, move(symbol));
+}
+
+void TypeChecker::declare_enum(const ast::EnumDecl& ed) {
+    EnumSymbol sym;
+    sym.name = ed.name;
+    sym.loc = ed.loc;
+    for(const auto& v : ed.variants) {
+        if(!sym.variants.emplace(v.name, v.value).second) {
+            error(v.loc, "Duplicate variant '" + v.name + "' in enum '" + ed.name + "'");
+        }
+    }
+    if(!symbols.define_enum(ed.name, std::move(sym))) {
+        error(ed.loc, "Redefinition of enum '" + ed.name + "'");
     }
 }
 
+
+
 void TypeChecker::check_func_decl(ast::FuncDecl& func) {
-    if (func.is_extern) {
-        for (const auto& param : func.params) {
-            if (param.type) is_valid_type(param.type, param.loc);
+    if(func.is_extern) {
+        for(const auto& param : func.params) {
+            if(param.type) is_valid_type(param.type, param.loc);
         }
         return;
     }
@@ -270,7 +316,7 @@ void TypeChecker::check_block(ast::BlockStmt& block, bool create_scope) {
 }
 void TypeChecker::check_stmt(ast::Stmt& stmt) {
     if(auto* var_decl = dynamic_cast<ast::VarDecl*>(&stmt)) return check_var_decl(*var_decl);
-    if (auto* func_decl = dynamic_cast<ast::FuncDecl*>(&stmt)) {
+    if(auto* func_decl = dynamic_cast<ast::FuncDecl*>(&stmt)) {
         declare_func(*func_decl);
         return check_func_decl(*func_decl);
     }
@@ -279,6 +325,7 @@ void TypeChecker::check_stmt(ast::Stmt& stmt) {
     if(auto* assign = dynamic_cast<ast::AssignStmt*>(&stmt))    return check_assign(*assign);
     if(auto* ret = dynamic_cast<ast::ReturnStmt*>(&stmt))       return check_return(*ret);
     if(auto* if_stmt = dynamic_cast<ast::IfStmt*>(&stmt))       return check_if(*if_stmt);
+    if(auto* sw_stmt = dynamic_cast<ast::SwitchStmt*>(&stmt))   return check_switch(*sw_stmt);
     if(auto* while_stmt = dynamic_cast<ast::WhileStmt*>(&stmt)) return check_while(*while_stmt);
     if(auto* for_stmt = dynamic_cast<ast::ForStmt*>(&stmt))     return check_for(*for_stmt);
     if(auto* loop_stmt = dynamic_cast<ast::LoopStmt*>(&stmt))   return check_loop(*loop_stmt);
@@ -294,23 +341,23 @@ void TypeChecker::check_stmt(ast::Stmt& stmt) {
     }
 }
 void TypeChecker::check_assign(ast::AssignStmt& stmt) {
-    if (!stmt.target || !stmt.value) return;
+    if(!stmt.target || !stmt.value) return;
 
-    if (auto* var = dynamic_cast<ast::VarExpr*>(stmt.target.get())) {
+    if(auto* var = dynamic_cast<ast::VarExpr*>(stmt.target.get())) {
         const VarSymbol* symbol = symbols.lookup_var(var->name);
-        if (!symbol) {
+        if(!symbol) {
             error(var->loc, "Undefined variable '" + var->name + "'");
             return;
         }
-        if (symbol->is_const) {
+        if(symbol->is_const) {
             error(stmt.loc, "Cannot assign to constant '" + var->name + "'");
         }
-    } else if (auto* unary = dynamic_cast<ast::UnaryExpr*>(stmt.target.get())) {
-        if (unary->op != TokenType::Star) {
+    } else if(auto* unary = dynamic_cast<ast::UnaryExpr*>(stmt.target.get())) {
+        if(unary->op != TokenType::Star) {
             error(stmt.loc, "Invalid assignment target");
             return;
         }
-    } else if (!dynamic_cast<ast::MemberExpr*>(stmt.target.get()) &&
+    } else if(!dynamic_cast<ast::MemberExpr*>(stmt.target.get()) &&
                !dynamic_cast<ast::IndexExpr*>(stmt.target.get())) {
         error(stmt.loc, "Invalid assignment target");
         return;
@@ -319,17 +366,17 @@ void TypeChecker::check_assign(ast::AssignStmt& stmt) {
     ast::Type target_type = check_expr(*stmt.target);
     ast::Type value_type = check_expr(*stmt.value, target_type);
 
-    if (target_type && value_type) {
-        if (stmt.op == TokenType::Equal) {
-            if (!is_assignable(target_type, value_type)) {
+    if(target_type && value_type) {
+        if(stmt.op == TokenType::Equal) {
+            if(!is_assignable(target_type, value_type)) {
                 error(stmt.loc, "Cannot assign '" + type_name(value_type) + "' to '" + type_name(target_type) + "'");
             }
-        } else if (stmt.op == TokenType::PercentEqual) {
-            if (!is_integer(target_type) || !is_assignable(target_type, value_type)) {
+        } else if(stmt.op == TokenType::PercentEqual) {
+            if(!is_integer(target_type) || !is_assignable(target_type, value_type)) {
                 error(stmt.loc, "Operator '%=' requires matching integer operands");
             }
         } else {
-            if (!is_numeric(target_type) || !is_assignable(target_type, value_type)) {
+            if(!is_numeric(target_type) || !is_assignable(target_type, value_type)) {
                 error(stmt.loc, "Compound assignment requires numeric operands of matching types");
             }
         }
@@ -400,6 +447,39 @@ void TypeChecker::check_loop(ast::LoopStmt& stmt) {
     loop_depth--;
 }
 
+void TypeChecker::check_switch(ast::SwitchStmt& stmt) {
+    ast::Type target_t = check_expr(*stmt.target);
+    if(!target_t) return;
+
+    bool is_enum = (target_t->kind == ast::TypeKind::Custom && symbols.lookup_enum(target_t->name) != nullptr);
+    bool is_switchable = is_enum || is_integer(target_t) ||
+                         target_t->kind == ast::TypeKind::Char ||
+                         target_t->kind == ast::TypeKind::Bool;
+    if(!is_switchable) {
+        error(stmt.target->loc, "Cannot switch on type '" + type_name(target_t) + "'");
+        return;
+    }
+
+    bool seen_default = false;
+    for(auto& c : stmt.cases) {
+        if(c.is_default) {
+            if(seen_default) {
+                error(c.loc, "Multiple 'default' branches in switch statement");
+            }
+            seen_default = true;
+        } else {
+            for(auto& pat : c.patterns) {
+                ast::Type pat_t = check_expr(*pat);
+                if(pat_t && !ast::same_type(target_t, pat_t)) {
+                    error(pat->loc, "Case pattern type '" + type_name(pat_t) +
+                                    "' does not match switch target type '" + type_name(target_t) + "'");
+                }
+            }
+        }
+        check_block(c.body, true);
+    }
+}
+
 // --- Struct & Composite Helpers ---
 void TypeChecker::check_struct_decl(const ast::StructDecl& decl) {
     StructSymbol updated;
@@ -407,17 +487,17 @@ void TypeChecker::check_struct_decl(const ast::StructDecl& decl) {
     updated.loc = decl.loc;
 
     unsigned idx = 0;
-    for (const auto& field : decl.fields) {
-        if (!is_valid_type(field.type, field.loc)) continue;
-        if (field.type->kind == ast::TypeKind::Void) {
+    for(const auto& field : decl.fields) {
+        if(!is_valid_type(field.type, field.loc)) continue;
+        if(field.type->kind == ast::TypeKind::Void) {
             error(field.loc, "Struct field '" + field.name + "' cannot have type 'void'");
             continue;
         }
-        if (field.type->kind == ast::TypeKind::Custom && field.type->name == decl.name) {
+        if(field.type->kind == ast::TypeKind::Custom && field.type->name == decl.name) {
             error(field.loc, "Struct '" + decl.name + "' cannot contain itself by value (use '*" + decl.name + "')");
             continue;
         }
-        if (updated.fields.contains(field.name)) {
+        if(updated.fields.contains(field.name)) {
             error(field.loc, "Duplicate field '" + field.name + "' in struct '" + decl.name + "'");
             continue;
         }
@@ -425,25 +505,25 @@ void TypeChecker::check_struct_decl(const ast::StructDecl& decl) {
         updated.field_order.push_back(field.name);
     }
 
-    if (auto* existing = const_cast<StructSymbol*>(symbols.lookup_struct(decl.name))) {
+    if(auto* existing = const_cast<StructSymbol*>(symbols.lookup_struct(decl.name))) {
         *existing = std::move(updated);
     }
 }
 
 bool TypeChecker::is_valid_type(const ast::Type& type, SourceLocation loc) {
-    if (!type) return false;
-    if (type->kind == ast::TypeKind::Ptr || type->kind == ast::TypeKind::Ref) {
+    if(!type) return false;
+    if(type->kind == ast::TypeKind::Ptr || type->kind == ast::TypeKind::Ref) {
         return is_valid_type(type->inner, loc);
     }
-    if (type->kind == ast::TypeKind::Array) {
-        if (type->array_size == 0) {
+    if(type->kind == ast::TypeKind::Array) {
+        if(type->array_size == 0) {
             error(loc, "Array size must be greater than 0");
             return false;
         }
         return is_valid_type(type->inner, loc);
     }
-    if (type->kind == ast::TypeKind::Custom) {
-        if (!symbols.lookup_struct(type->name)) {
+    if(type->kind == ast::TypeKind::Custom) {
+        if(!symbols.lookup_struct(type->name) && !symbols.lookup_enum(type->name)) {
             error(loc, "Unknown type '" + type->name + "'");
             return false;
         }
@@ -452,17 +532,17 @@ bool TypeChecker::is_valid_type(const ast::Type& type, SourceLocation loc) {
 }
 
 bool TypeChecker::is_lvalue(const ast::Expr& expr) const {
-    if (dynamic_cast<const ast::VarExpr*>(&expr))    return true;
-    if (dynamic_cast<const ast::MemberExpr*>(&expr)) return true;
-    if (dynamic_cast<const ast::IndexExpr*>(&expr))  return true;
-    if (auto* un = dynamic_cast<const ast::UnaryExpr*>(&expr)) {
+    if(dynamic_cast<const ast::VarExpr*>(&expr))    return true;
+    if(dynamic_cast<const ast::MemberExpr*>(&expr)) return true;
+    if(dynamic_cast<const ast::IndexExpr*>(&expr))  return true;
+    if(auto* un = dynamic_cast<const ast::UnaryExpr*>(&expr)) {
         return un->op == TokenType::Star;
     }
     return false;
 }
 
 ast::Type TypeChecker::check_array_literal(ast::ArrayLiteralExpr& expr, ast::Type expected_type) {
-    if (expr.elements.empty()) {
+    if(expr.elements.empty()) {
         error(expr.loc, "Array literal cannot be empty");
         return nullptr;
     }
@@ -472,9 +552,9 @@ ast::Type TypeChecker::check_array_literal(ast::ArrayLiteralExpr& expr, ast::Typ
         : nullptr;
 
     ast::Type elem_type = check_expr(*expr.elements[0], elem_hint);
-    for (std::size_t i = 1; i < expr.elements.size(); ++i) {
+    for(std::size_t i = 1; i < expr.elements.size(); ++i) {
         ast::Type next_type = check_expr(*expr.elements[i], elem_type);
-        if (elem_type && next_type && !is_assignable(elem_type, next_type)) {
+        if(elem_type && next_type && !is_assignable(elem_type, next_type)) {
             error(expr.elements[i]->loc, "Array element type mismatch: expected '" +
                 type_name(elem_type) + "', got '" + type_name(next_type) + "'");
         }
@@ -487,15 +567,15 @@ ast::Type TypeChecker::check_index(ast::IndexExpr& expr) {
     ast::Type target_type = check_expr(*expr.target);
     ast::Type idx_type = check_expr(*expr.index);
 
-    if (idx_type && !is_integer(idx_type)) {
+    if(idx_type && !is_integer(idx_type)) {
         error(expr.index->loc, "Array index must be an integer, got '" + type_name(idx_type) + "'");
     }
 
-    if (!target_type) return nullptr;
-    if (target_type->kind == ast::TypeKind::Ptr) {
+    if(!target_type) return nullptr;
+    if(target_type->kind == ast::TypeKind::Ptr) {
         return target_type->inner;
     }
-    if (target_type->kind != ast::TypeKind::Array) {
+    if(target_type->kind != ast::TypeKind::Array) {
         error(expr.target->loc, "Cannot index into non-array type '" + type_name(target_type) + "'");
         return nullptr;
     }
@@ -504,32 +584,32 @@ ast::Type TypeChecker::check_index(ast::IndexExpr& expr) {
 
 ast::Type TypeChecker::check_struct_init(ast::StructInitExpr& expr) {
     const StructSymbol* sym = symbols.lookup_struct(expr.struct_name);
-    if (!sym) {
+    if(!sym) {
         error(expr.loc, "Unknown struct '" + expr.struct_name + "'");
         return nullptr;
     }
 
     std::unordered_set<std::string> seen;
-    for (auto& field_init : expr.fields) {
-        if (!seen.insert(field_init.name).second) {
+    for(auto& field_init : expr.fields) {
+        if(!seen.insert(field_init.name).second) {
             error(field_init.loc, "Duplicate field '" + field_init.name + "' in initializer");
             continue;
         }
         auto it = sym->fields.find(field_init.name);
-        if (it == sym->fields.end()) {
+        if(it == sym->fields.end()) {
             error(field_init.loc, "Struct '" + expr.struct_name + "' has no field named '" + field_init.name + "'");
             continue;
         }
         ast::Type val_type = check_expr(*field_init.value, it->second.type);
-        if (val_type && !is_assignable(it->second.type, val_type)) {
+        if(val_type && !is_assignable(it->second.type, val_type)) {
             error(field_init.loc, "Field '" + field_init.name + "' expects '" +
                 type_name(it->second.type) + "', got '" + type_name(val_type) + "'");
         }
     }
 
-    if (seen.size() != sym->fields.size()) {
-        for (const auto& fname : sym->field_order) {
-            if (!seen.contains(fname)) {
+    if(seen.size() != sym->fields.size()) {
+        for(const auto& fname : sym->field_order) {
+            if(!seen.contains(fname)) {
                 error(expr.loc, "Missing field '" + fname + "' in '" + expr.struct_name + "' initializer");
             }
         }
@@ -540,26 +620,26 @@ ast::Type TypeChecker::check_struct_init(ast::StructInitExpr& expr) {
 
 ast::Type TypeChecker::check_member(ast::MemberExpr& expr) {
     ast::Type obj_type = check_expr(*expr.object);
-    if (!obj_type) return nullptr;
+    if(!obj_type) return nullptr;
 
-    if (obj_type->kind == ast::TypeKind::Ptr || obj_type->kind == ast::TypeKind::Ref) {
+    if(obj_type->kind == ast::TypeKind::Ptr || obj_type->kind == ast::TypeKind::Ref) {
         expr.is_pointer_access = true;
         obj_type = obj_type->inner;
     }
 
-    if (!obj_type || obj_type->kind != ast::TypeKind::Custom) {
+    if(!obj_type || obj_type->kind != ast::TypeKind::Custom) {
         error(expr.loc, "Member access '.' requires a struct type, got '" + type_name(obj_type) + "'");
         return nullptr;
     }
 
     const StructSymbol* sym = symbols.lookup_struct(obj_type->name);
-    if (!sym) {
+    if(!sym) {
         error(expr.loc, "Unknown struct '" + obj_type->name + "'");
         return nullptr;
     }
 
     auto it = sym->fields.find(expr.member);
-    if (it == sym->fields.end()) {
+    if(it == sym->fields.end()) {
         error(expr.loc, "Struct '" + obj_type->name + "' has no field named '" + expr.member + "'");
         return nullptr;
     }
@@ -577,6 +657,7 @@ ast::Type TypeChecker::check_expr(ast::Expr& expr, const ast::Type& expected) {
     else if(auto* un = dynamic_cast<ast::UnaryExpr*>(&expr))            result = check_unary(*un);
     else if(auto* bin = dynamic_cast<ast::BinaryExpr*>(&expr))          result = check_binary(*bin);
     else if(auto* cast = dynamic_cast<ast::CastExpr*>(&expr))           result = check_cast(*cast);
+    else if(auto* sz = dynamic_cast<ast::SizeofExpr*>(&expr))           result = check_sizeof(*sz);
 
     else if(auto* call = dynamic_cast<ast::CallExpr*>(&expr))           result = check_call(*call);
     else if(auto* arr = dynamic_cast<ast::ArrayLiteralExpr*>(&expr))    result = check_array_literal(*arr, expected);
@@ -618,13 +699,24 @@ ast::Type TypeChecker::check_literal(ast::LiteralExpr& expr, const ast::Type& ex
     return nullptr;
 }
 ast::Type TypeChecker::check_var(ast::VarExpr& expr) {
-    if (const VarSymbol* symbol = symbols.lookup_var(expr.name)) {
-        if (symbol->type && symbol->type->kind == ast::TypeKind::Ref) {
+    if(auto pos = expr.name.rfind("::"); pos != std::string::npos) {
+        std::string enum_name = expr.name.substr(0, pos);
+        std::string var_name = expr.name.substr(pos + 2);
+        if(const EnumSymbol* es = symbols.lookup_enum(enum_name)) {
+            if(es->variants.count(var_name)) {
+                return ast::make_custom(enum_name);
+            }
+            error(expr.loc, "Enum '" + enum_name + "' has no variant '" + var_name + "'");
+            return nullptr;
+        }
+    }
+    if(const VarSymbol* symbol = symbols.lookup_var(expr.name)) {
+        if(symbol->type && symbol->type->kind == ast::TypeKind::Ref) {
             return symbol->type->inner;
         }
         return symbol->type;
     }
-    if (const FuncSymbol* func = symbols.lookup_func(expr.name)) {
+    if(const FuncSymbol* func = symbols.lookup_func(expr.name)) {
         return ast::make_func(func->param_types, func->return_type);
     }
     error(expr.loc, "Undefined variable '" + expr.name + "'");
@@ -632,35 +724,35 @@ ast::Type TypeChecker::check_var(ast::VarExpr& expr) {
 }
 ast::Type TypeChecker::check_unary(ast::UnaryExpr& expr) {
     ast::Type operand_type = check_expr(*expr.operand);
-    if (!operand_type) return nullptr;
+    if(!operand_type) return nullptr;
 
     switch (expr.op) {
         case TokenType::Minus:
-            if (!is_numeric(operand_type)) {
+            if(!is_numeric(operand_type)) {
                 error(expr.loc, "Unary '-' requires a numeric type, got '" + type_name(operand_type) + "'");
                 return nullptr;
             }
             return operand_type;
 
         case TokenType::Bang:
-            if (!is_bool(operand_type)) {
+            if(!is_bool(operand_type)) {
                 error(expr.loc, "Unary '!' requires 'bool', got '" + type_name(operand_type) + "'");
                 return nullptr;
             }
             return ast::make_type(ast::TypeKind::Bool);
 
         case TokenType::Ampersand: {
-            if (!is_lvalue(*expr.operand)) {
+            if(!is_lvalue(*expr.operand)) {
                 error(expr.loc, "Cannot take address of non-lvalue expression");
                 return nullptr;
             }
             ast::Type inner = check_expr(*expr.operand);
-            if (!inner) return nullptr;
+            if(!inner) return nullptr;
             return ast::make_ptr(inner);
         }
 
         case TokenType::Star:
-            if (operand_type->kind != ast::TypeKind::Ptr && operand_type->kind != ast::TypeKind::Ref) {
+            if(operand_type->kind != ast::TypeKind::Ptr && operand_type->kind != ast::TypeKind::Ref) {
                 error(expr.loc, "Cannot dereference non-pointer type '" + type_name(operand_type) + "'");
                 return nullptr;
             }
@@ -668,11 +760,11 @@ ast::Type TypeChecker::check_unary(ast::UnaryExpr& expr) {
 
         case TokenType::PlusPlus:
         case TokenType::MinusMinus:
-            if (!is_lvalue(*expr.operand)) {
+            if(!is_lvalue(*expr.operand)) {
                 error(expr.loc, "Increment/decrement operand must be an lvalue");
                 return nullptr;
             }
-            if (!is_numeric(operand_type)) {
+            if(!is_numeric(operand_type)) {
                 error(expr.loc, "Increment/decrement requires a numeric type, got '" + type_name(operand_type) + "'");
                 return nullptr;
             }
@@ -691,7 +783,7 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
     switch (expr.op) {
         case TokenType::AmpersandAmpersand:
         case TokenType::PipePipe:
-            if (!is_bool(left_type) || !is_bool(right_type)) {
+            if(!is_bool(left_type) || !is_bool(right_type)) {
                 error(expr.loc, "Logical operators '&&' and '||' require 'bool' operands");
                 return nullptr;
             }
@@ -702,7 +794,7 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
                 (right_type->kind == ast::TypeKind::Str || right_type->kind == ast::TypeKind::Char) &&
                 (left_type->kind == ast::TypeKind::Str || right_type->kind == ast::TypeKind::Str);
 
-            if (is_str_concat) {
+            if(is_str_concat) {
                 return ast::make_type(ast::TypeKind::Str);
             }
         }
@@ -732,7 +824,7 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
         case TokenType::Greater:
         case TokenType::GreaterEqual: {
             bool valid = is_numeric(left_type) || left_type->kind == ast::TypeKind::Char;
-            if (!valid || !ast::same_type(left_type, right_type)) {
+            if(!valid || !ast::same_type(left_type, right_type)) {
                 error(expr.loc, "Comparison requires matching numeric or char operands");
                 return nullptr;
             }
@@ -743,11 +835,14 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
         case TokenType::BangEqual: {
             bool both_ptrs = (left_type->kind == ast::TypeKind::Ptr && right_type->kind == ast::TypeKind::Ptr);
             bool both_strs = (left_type->kind == ast::TypeKind::Str && right_type->kind == ast::TypeKind::Str);
-            if (!both_ptrs && !both_strs && !is_numeric(left_type) && !is_bool(left_type) && left_type->kind != ast::TypeKind::Char) {
+            bool both_enums = (left_type->kind == ast::TypeKind::Custom &&
+                               symbols.lookup_enum(left_type->name) != nullptr &&
+                               ast::same_type(left_type, right_type));
+            if(!both_ptrs && !both_strs && !both_enums && !is_numeric(left_type) && !is_bool(left_type) && left_type->kind != ast::TypeKind::Char) {
                 error(expr.loc, "Cannot compare values of type '" + type_name(left_type) + "'");
                 return nullptr;
             }
-            if (!ast::same_type(left_type, right_type) && !is_assignable(left_type, right_type) && !is_assignable(right_type, left_type)) {
+            if(!ast::same_type(left_type, right_type) && !is_assignable(left_type, right_type) && !is_assignable(right_type, left_type)) {
                 error(expr.loc, "Mismatched types in comparison");
                 return nullptr;
             }
@@ -760,20 +855,20 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
 }
 ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
     // Extension / Type method call
-    if (auto* mem = dynamic_cast<ast::MemberExpr*>(expr.callee.get())) {
+    if(auto* mem = dynamic_cast<ast::MemberExpr*>(expr.callee.get())) {
         ast::Type obj_t = check_expr(*mem->object);
-        if (!obj_t) return nullptr;
+        if(!obj_t) return nullptr;
 
         ast::Type base_t = (obj_t->kind == ast::TypeKind::Ref || obj_t->kind == ast::TypeKind::Ptr)
             ? obj_t->inner : obj_t;
 
         std::string method_name = ast::type_key(base_t) + "::" + mem->member;
-        if (const FuncSymbol* func = symbols.lookup_func(method_name)) {
+        if(const FuncSymbol* func = symbols.lookup_func(method_name)) {
             bool expects_ref_self = !func->param_types.empty() &&
                                     func->param_types[0] &&
                                     func->param_types[0]->kind == ast::TypeKind::Ref;
 
-            if (expects_ref_self && obj_t->kind != ast::TypeKind::Ptr && !is_lvalue(*mem->object)) {
+            if(expects_ref_self && obj_t->kind != ast::TypeKind::Ptr && !is_lvalue(*mem->object)) {
                 error(expr.loc, "Cannot call mutating method '" + mem->member + "' on temporary rvalue");
                 return func->return_type;
             }
@@ -785,7 +880,7 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
                 ? (expr.args.size() < min_user_args)
                 : (expr.args.size() < min_user_args || expr.args.size() > max_user_args);
 
-            if (wrong_count) {
+            if(wrong_count) {
                 error(expr.loc, "Method '" + mem->member + "' expects " +
                                 (func->is_variadic ? "at least " : "") +
                                 std::to_string(min_user_args) + " arguments, got " +
@@ -793,22 +888,22 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
                 return func->return_type;
             }
 
-            for (std::size_t i = 0; i < expr.args.size(); ++i) {
-                if (i + 1 >= func->param_types.size()) {
+            for(std::size_t i = 0; i < expr.args.size(); ++i) {
+                if(i + 1 >= func->param_types.size()) {
                     check_expr(*expr.args[i]);
                     continue;
                 }
 
                 const ast::Type& expected_param = func->param_types[i + 1];
-                if (expected_param && expected_param->kind == ast::TypeKind::Ref) {
+                if(expected_param && expected_param->kind == ast::TypeKind::Ref) {
                     ast::Type arg_type = check_expr(*expr.args[i], expected_param->inner);
-                    if (!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
+                    if(!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
                         error(expr.args[i]->loc, "Invalid reference argument " + std::to_string(i + 1));
                     }
                     continue;
                 }
                 ast::Type arg_type = check_expr(*expr.args[i], expected_param);
-                if (arg_type && !is_assignable(expected_param, arg_type)) {
+                if(arg_type && !is_assignable(expected_param, arg_type)) {
                     error(expr.args[i]->loc, "Argument " + std::to_string(i + 1) + ": expected '" +
                         type_name(expected_param) + "', got '" + type_name(arg_type) + "'");
                 }
@@ -826,15 +921,15 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
     }
 
     // Direct call by function name 
-    if (auto* callee_var = dynamic_cast<ast::VarExpr*>(expr.callee.get())) {
-        if (const FuncSymbol* func = symbols.lookup_func(callee_var->name)) {
+    if(auto* callee_var = dynamic_cast<ast::VarExpr*>(expr.callee.get())) {
+        if(const FuncSymbol* func = symbols.lookup_func(callee_var->name)) {
             expr.callee->type = ast::make_func(func->param_types, func->return_type);
 
             bool wrong_count = func->is_variadic
                 ? (expr.args.size() < func->required_params)
                 : (expr.args.size() < func->required_params || expr.args.size() > func->param_types.size());
 
-            if (wrong_count) {
+            if(wrong_count) {
                 error(expr.loc, "Function '" + callee_var->name + "' expects " +
                                 (func->is_variadic ? "at least " : "") +
                                 std::to_string(func->required_params) + " arguments, got " +
@@ -842,22 +937,22 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
                 return func->return_type;
             }
 
-            for (std::size_t i = 0; i < expr.args.size(); ++i) {
-                if (i >= func->param_types.size()) {
+            for(std::size_t i = 0; i < expr.args.size(); ++i) {
+                if(i >= func->param_types.size()) {
                     check_expr(*expr.args[i]); // Variadic trailing argument
                     continue;
                 }
 
                 const ast::Type& expected_param = func->param_types[i];
-                if (expected_param && expected_param->kind == ast::TypeKind::Ref) {
+                if(expected_param && expected_param->kind == ast::TypeKind::Ref) {
                     ast::Type arg_type = check_expr(*expr.args[i], expected_param->inner);
-                    if (!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
+                    if(!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
                         error(expr.args[i]->loc, "Invalid reference argument " + std::to_string(i + 1));
                     }
                     continue;
                 }
                 ast::Type arg_type = check_expr(*expr.args[i], expected_param);
-                if (arg_type && !is_assignable(expected_param, arg_type)) {
+                if(arg_type && !is_assignable(expected_param, arg_type)) {
                     error(expr.args[i]->loc, "Argument " + std::to_string(i + 1) + ": expected '" +
                         type_name(expected_param) + "', got '" + type_name(arg_type) + "'");
                 }
@@ -867,27 +962,27 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
     }
 
     ast::Type callee_type = check_expr(*expr.callee);
-    if (!callee_type) return nullptr;
-    if (callee_type->kind != ast::TypeKind::Func) {
+    if(!callee_type) return nullptr;
+    if(callee_type->kind != ast::TypeKind::Func) {
         error(expr.callee->loc, "Expression of type '" + type_name(callee_type) + "' is not callable");
         return nullptr;
     }
-    if (expr.args.size() != callee_type->param_types.size()) {
+    if(expr.args.size() != callee_type->param_types.size()) {
         error(expr.loc, "Expected " + std::to_string(callee_type->param_types.size()) +
                         " arguments, got " + std::to_string(expr.args.size()));
         return callee_type->inner;
     }
-    for (std::size_t i = 0; i < expr.args.size(); ++i) {
+    for(std::size_t i = 0; i < expr.args.size(); ++i) {
         const ast::Type& expected_param = callee_type->param_types[i];
-        if (expected_param && expected_param->kind == ast::TypeKind::Ref) {
+        if(expected_param && expected_param->kind == ast::TypeKind::Ref) {
             ast::Type arg_type = check_expr(*expr.args[i], expected_param->inner);
-            if (!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
+            if(!is_lvalue(*expr.args[i]) || (arg_type && !is_assignable(expected_param->inner, arg_type))) {
                 error(expr.args[i]->loc, "Invalid reference argument " + std::to_string(i + 1));
             }
             continue;
         }
         ast::Type arg_type = check_expr(*expr.args[i], expected_param);
-        if (arg_type && !is_assignable(expected_param, arg_type)) {
+        if(arg_type && !is_assignable(expected_param, arg_type)) {
             error(expr.args[i]->loc, "Argument " + std::to_string(i + 1) + ": expected '" +
                 type_name(expected_param) + "', got '" + type_name(arg_type) + "'");
         }
@@ -896,11 +991,11 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
 }
 
 ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
-    if (!is_valid_type(expr.target_type, expr.loc)) return nullptr;
+    if(!is_valid_type(expr.target_type, expr.loc)) return nullptr;
     ast::Type src = check_expr(*expr.expr);
-    if (!src) return nullptr;
+    if(!src) return nullptr;
 
-    if (ast::same_type(expr.target_type, src)) {
+    if(ast::same_type(expr.target_type, src)) {
         return expr.target_type;
     }
 
@@ -912,12 +1007,12 @@ ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
     };
 
     // Scalar to Scalar
-    if (is_scalar(expr.target_type) && is_scalar(src)) {
+    if(is_scalar(expr.target_type) && is_scalar(src)) {
         return expr.target_type;
     }
 
     // Primitive to Str
-    if (expr.target_type->kind == Str && is_scalar(src)) {
+    if(expr.target_type->kind == Str && is_scalar(src)) {
         return expr.target_type;
     }
 
@@ -925,7 +1020,7 @@ ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
     auto is_ptr_like = [](const ast::Type& t) {
         return t->kind == Ptr || t->kind == Str;
     };
-    if ((is_ptr_like(expr.target_type) && (is_ptr_like(src) || is_integer(src))) ||
+    if((is_ptr_like(expr.target_type) && (is_ptr_like(src) || is_integer(src))) ||
         (is_integer(expr.target_type) && is_ptr_like(src))) {
         return expr.target_type;
     }
@@ -933,5 +1028,17 @@ ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
     error(expr.loc, "Cannot cast '" + type_name(src) + "' to '" + type_name(expr.target_type) + "'");
     return nullptr;
 }
+
+ast::Type TypeChecker::check_sizeof(ast::SizeofExpr& expr) {
+    if(!is_valid_type(expr.target_type, expr.loc)) {
+        return nullptr;
+    }
+    if(expr.target_type->kind == ast::TypeKind::Void) {
+        error(expr.loc, "Cannot apply 'sizeof' to incomplete type 'void'");
+        return nullptr;
+    }
+    return ast::make_type(ast::TypeKind::Int64);
+}
+
 
 }

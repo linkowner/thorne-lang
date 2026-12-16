@@ -42,7 +42,7 @@ namespace {
         if(raw.size() >= 2) raw = raw.substr(1, raw.size() - 2);
         string out;
         out.reserve(raw.size());
-        for (std::size_t i = 0; i < raw.size(); ++i) {
+        for(std::size_t i = 0; i < raw.size(); ++i) {
             if(raw[i] == '\\' && i + 1 < raw.size()) {
                 out += unescape_seq(raw[++i]);
             } else {
@@ -70,14 +70,19 @@ bool Parser::has_type() const {
         case TokenType::Func:       // func(...) T
             return true;
         case TokenType::Identifier:
-            return peek(1).type == TokenType::Identifier || peek(1).type == TokenType::ColonColon;
+            return peek(1).type == TokenType::Identifier ||
+                   peek(1).type == TokenType::ColonColon ||
+                   peek(1).type == TokenType::Semicolon ||
+                   peek(1).type == TokenType::LBrace ||
+                   peek(1).type == TokenType::RParen ||
+                   peek(1).type == TokenType::Comma;
         default:
             return false;
     }
 }
 
 bool Parser::is_cast_ahead() const {
-    if (!check(TokenType::LParen)) return false;
+    if(!check(TokenType::LParen)) return false;
 
     std::size_t offset = 1;
     while (peek(offset).type == TokenType::Star || peek(offset).type == TokenType::Ampersand) {
@@ -101,8 +106,8 @@ bool Parser::is_cast_ahead() const {
             while (peek(end).type == TokenType::ColonColon && peek(end + 1).type == TokenType::Identifier) {
                 end += 2;
             }
-            if (peek(end).type != TokenType::RParen) return false;
-            if (end > offset + 1) return true; // e.g. `(math::Vec2)x`
+            if(peek(end).type != TokenType::RParen) return false;
+            if(end > offset + 1) return true; // e.g. `(math::Vec2)x`
 
             // For `(*Ident)after` - it's a cast only if `after` starts an operand (not `.`, `[`, `;`, `)`, binary op)
             TokenType after = peek(end + 1).type;
@@ -156,7 +161,7 @@ ast::Type Parser::parse_type() {
         return ast::make_func(move(params), move(ret));
     }
 
-    if (check(TokenType::Identifier)) {
+    if(check(TokenType::Identifier)) {
         return ast::make_custom(parse_qualified_name());
     }
 
@@ -186,7 +191,7 @@ unique_ptr<ast::Expr> Parser::parse_factor() {
 }
 
 unique_ptr<ast::Expr> Parser::parse_unary() {
-    if (is_cast_ahead()) {
+    if(is_cast_ahead()) {
         SourceLocation loc = next().location; // consume '('
         ast::Type target = parse_type();
         consume(TokenType::RParen, "Expected ')' after cast type");
@@ -194,7 +199,7 @@ unique_ptr<ast::Expr> Parser::parse_unary() {
         return make_node<ast::CastExpr>(loc, move(target), move(operand));
     }
 
-    if (match(TokenType::Minus, TokenType::Bang, TokenType::Star, TokenType::Ampersand,
+    if(match(TokenType::Minus, TokenType::Bang, TokenType::Star, TokenType::Ampersand,
               TokenType::PlusPlus, TokenType::MinusMinus)) {
         Token op = previous();
         auto expr = parse_unary();
@@ -273,8 +278,17 @@ unique_ptr<ast::Expr> Parser::parse_primary() {
         return make_node<ast::ArrayLiteralExpr>(loc, move(elements));
     }
 
+    // Sizeof
+    if(match(TokenType::Sizeof)) {
+        SourceLocation loc = previous().location;
+        consume(TokenType::LParen, "Expected '(' after 'sizeof'");
+        ast::Type target = parse_type();
+        consume(TokenType::RParen, "Expected ')' after type in 'sizeof'");
+        return make_node<ast::SizeofExpr>(loc, std::move(target));
+    }
+
     // Identifier or Struct initializer
-    if (check(TokenType::Identifier)) {
+    if(check(TokenType::Identifier)) {
         string name = parse_qualified_name();
 
         bool is_struct_init = check(TokenType::LBrace) && (
@@ -282,10 +296,10 @@ unique_ptr<ast::Expr> Parser::parse_primary() {
             (peek(1).type == TokenType::Identifier && peek(2).type == TokenType::Colon)
         );
 
-        if (is_struct_init) {
+        if(is_struct_init) {
             next(); // consume '{'
             vector<ast::FieldInit> fields;
-            if (!check(TokenType::RBrace)) {
+            if(!check(TokenType::RBrace)) {
                 do {
                     SourceLocation f_loc = peek().location;
                     const Token& f_name = consume(TokenType::Identifier, "Expected field name");
@@ -319,6 +333,7 @@ unique_ptr<ast::Stmt> Parser::parse_stmt() {
     if(match(TokenType::Loop))                     return parse_loop();
     if(match(TokenType::Break))                    return parse_break();
     if(match(TokenType::Continue))                 return parse_continue();
+    if(match(TokenType::Switch))                   return parse_switch_stmt();
     if(check(TokenType::LBrace))                   return make_unique<ast::BlockStmt>(parse_block());
 
     return parse_expr_stmt();
@@ -425,6 +440,36 @@ unique_ptr<ast::Stmt> Parser::parse_continue() {
     return make_node<ast::ContinueStmt>(loc);
 }
 
+std::unique_ptr<ast::Stmt> Parser::parse_switch_stmt() {
+    SourceLocation loc = previous().location;
+    auto target = parse_expr();
+    consume(TokenType::LBrace, "Expected '{' after switch expression");
+
+    vector<ast::SwitchCase> cases;
+    while (!check(TokenType::RBrace) && !is_at_end()) {
+        SourceLocation c_loc = peek().location;
+        if(match(TokenType::Case)) {
+            vector<unique_ptr<ast::Expr>> patterns;
+            do {
+                patterns.push_back(parse_expr());
+            } while (match(TokenType::Comma));
+            match(TokenType::Colon); // Optional ':'
+            ast::BlockStmt body = parse_block();
+            cases.emplace_back(move(patterns), move(body), false, c_loc);
+        } else if(match(TokenType::Default)) {
+            match(TokenType::Colon); // Optional ':'
+            ast::BlockStmt body = parse_block();
+            cases.emplace_back(vector<unique_ptr<ast::Expr>>{}, move(body), true, c_loc);
+        } else {
+            diagnostics.report(Stage::Parser, c_loc, "Expected 'case' or 'default' inside switch block");
+            next();
+        }
+    }
+
+    consume(TokenType::RBrace, "Expected '}' after switch cases");
+    return make_node<ast::SwitchStmt>(loc, move(target), move(cases));
+}
+
 // --- Declarations ---
 string Parser::parse_qualified_name() {
     const Token& first = consume(TokenType::Identifier, "Expected identifier");
@@ -442,26 +487,28 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
 
     consume(TokenType::LBrace, "Expected '{' after namespace name");
     while (!check(TokenType::RBrace) && !is_at_end()) {
-        if (match(TokenType::Namespace)) {
+        if(match(TokenType::Namespace)) {
             parse_namespace_decl(program, full_prefix);
-        } else if (match(TokenType::Struct)) {
+        } else if(match(TokenType::Struct)) {
             auto s = parse_struct_decl();
             s.name = full_prefix + "::" + s.name;
             program.structs.push_back(move(s));
-        } else if (match(TokenType::Extern)) {
+        } else if(match(TokenType::Extern)) {
             auto fn = parse_extern_decl();
-            if (!fn.is_extern) fn.name = full_prefix + "::" + fn.name;
+            if(!fn.is_extern) fn.name = full_prefix + "::" + fn.name;
             program.functions.push_back(move(fn));
-        } else if (match(TokenType::Func)) {
+        } else if(match(TokenType::Func)) {
             auto fn = parse_func_decl();
             fn.name = full_prefix + "::" + fn.name;
             program.functions.push_back(move(fn));
-        } else if (match(TokenType::Let, TokenType::Const)) {
+        } else if(match(TokenType::Let, TokenType::Const)) {
             auto g = parse_var_decl(previous().type == TokenType::Const);
             g.name = full_prefix + "::" + g.name;
             program.globals.push_back(move(g));
-        } else if (match(TokenType::Extend)) {
+        } else if(match(TokenType::Extend)) {
             parse_extend_decl(program, full_prefix);
+        } else if(match(TokenType::Export)) {
+            program.functions.push_back(parse_export_decl());
         } else {
             diagnostics.report(Stage::Parser, peek().location, "Expected declaration inside namespace");
             next();
@@ -472,7 +519,7 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
 
 void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_prefix) {
     ast::Type target_type = parse_type();
-    if (!ns_prefix.empty() && target_type && target_type->kind == ast::TypeKind::Custom &&
+    if(!ns_prefix.empty() && target_type && target_type->kind == ast::TypeKind::Custom &&
         target_type->name.find("::") == std::string::npos) {
         target_type = ast::make_custom(ns_prefix + "::" + target_type->name);
     }
@@ -498,14 +545,14 @@ void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_pref
 ast::LoadDecl Parser::parse_load_decl() {
     SourceLocation loc = previous().location;
 
-    if (match(TokenType::StrLiteral)) {
+    if(match(TokenType::StrLiteral)) {
         ast::LoadDecl decl(unescape_string(previous().name), /*is_global=*/false);
         decl.loc = loc;
         consume(TokenType::Semicolon, "Expected ';' after load path");
         return decl;
     }
 
-    if (match(TokenType::Identifier)) {
+    if(match(TokenType::Identifier)) {
         string mod_name(previous().name);
         while (match(TokenType::Dot)) {
             const Token& sub = consume(TokenType::Identifier, "Expected submodule name after '.'");
@@ -607,6 +654,40 @@ ast::StructDecl Parser::parse_struct_decl() {
     return decl;
 }
 
+ast::EnumDecl Parser::parse_enum_decl() {
+    SourceLocation loc = previous().location;
+    const Token& name_tok = consume(TokenType::Identifier, "Expected enum name after 'enum'");
+    string name(name_tok.name);
+
+    consume(TokenType::LBrace, "Expected '{' after enum name");
+    vector<ast::EnumVariant> variants;
+    int64_t next_val = 0;
+
+    while (!check(TokenType::RBrace) && !is_at_end()) {
+        SourceLocation v_loc = peek().location;
+        const Token& v_tok = consume(TokenType::Identifier, "Expected enum variant name");
+        string v_name(v_tok.name);
+
+        if(match(TokenType::Equal)) {
+            bool neg = match(TokenType::Minus);
+            const Token& num_tok = consume(TokenType::IntLiteral, "Expected integer value after '=' in enum variant");
+            int64_t val = std::stoll(string(num_tok.name));
+            if(neg) val = -val;
+            variants.emplace_back(move(v_name), val, true, v_loc);
+            next_val = val + 1;
+        } else {
+            variants.emplace_back(move(v_name), next_val++, false, v_loc);
+        }
+
+        if(!match(TokenType::Comma)) {
+            break;
+        }
+    }
+
+    consume(TokenType::RBrace, "Expected '}' after enum variants");
+    return ast::EnumDecl(move(name), move(variants), loc);
+}
+
 ast::FuncDecl Parser::parse_extern_decl() {
     SourceLocation loc = previous().location;
     if(check(TokenType::StrLiteral)) {
@@ -639,12 +720,23 @@ ast::FuncDecl Parser::parse_extern_decl() {
     return decl;
 }
 
+ast::FuncDecl Parser::parse_export_decl() {
+    const Token& abi_tok = consume(TokenType::StrLiteral, "Expected ABI string \"C\" after 'export'");
+    if(unescape_string(abi_tok.name) != "C") {
+        diagnostics.report(Stage::Parser, abi_tok.location, "Unsupported export ABI (only \"C\" is supported)");
+    }
+    consume(TokenType::Func, "Expected 'func' after 'export \"C\"'");
+    ast::FuncDecl fn = parse_func_decl();
+    fn.is_export_c = true;
+    return fn;
+}
+
 
 // --- Entry Point ---
 ast::Program Parser::parse() {
     ast::Program program;
     while (!is_at_end()) {
-        if (match(TokenType::Namespace)) {
+        if(match(TokenType::Namespace)) {
             parse_namespace_decl(program, "");
         } else if(match(TokenType::Load)) {
             program.loads.push_back(parse_load_decl());
@@ -656,8 +748,12 @@ ast::Program Parser::parse() {
             program.globals.push_back(parse_var_decl(previous().type == TokenType::Const));
         } else if(match(TokenType::Extern)) {
             program.functions.push_back(parse_extern_decl());
-        } else if (match(TokenType::Extend)) {
+        } else if(match(TokenType::Extend)) {
             parse_extend_decl(program, "");
+        } else if(match(TokenType::Export)) {
+            program.functions.push_back(parse_export_decl());
+        } else if (match(TokenType::Enum)) {
+            program.enums.push_back(parse_enum_decl());
         } else {
             diagnostics.report(Stage::Parser, peek().location, "Expected top-level declaration ('struct', 'func', 'let', or 'const')");
             next();

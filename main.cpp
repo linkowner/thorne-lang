@@ -14,6 +14,8 @@ namespace {
             << "  thc <file...> [options]\n\n"
             << "Options:\n"
             << "  -o <output>     Specify output file path (default: a.exe / a.out)\n"
+            << "  -L<dir>         Add library search directory for linker\n"
+            << "  -l<lib>         Link against external library (e.g. -lvulkan-1)\n"
             << "  --emit-llvm     Emit textual LLVM IR (.ll) instead of native binary\n"
             << "  -O0             Disable -O2 optimizations\n"
             << "  -q, --quiet     Suppress stage progress output\n"
@@ -41,12 +43,32 @@ int main(int argc, char** argv) {
             std::cout << lang::config::COMPILER_NAME << " (" << lang::config::LANG_NAME << ") "
                       << lang::config::VERSION << '\n';
             return 0;
-        } else if(arg == "-o") {
-            if(i + 1 >= argc || std::string_view(argv[i + 1]).starts_with('-')) {
+        } else if (arg == "-o") {
+            if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with('-')) {
                 std::cerr << "Error: expected output filename after '-o'\n";
                 return 1;
             }
             options.output_path = argv[++i];
+        } else if (arg.starts_with("-L")) {
+            if (arg.size() > 2) {
+                options.lib_paths.emplace_back(arg.substr(2));
+            } else {
+                if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with('-')) {
+                    std::cerr << "Error: expected directory path after '-L'\n";
+                    return 1;
+                }
+                options.lib_paths.emplace_back(argv[++i]);
+            }
+        } else if (arg.starts_with("-l")) {
+            if (arg.size() > 2) {
+                options.libs.emplace_back(arg.substr(2));
+            } else {
+                if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with('-')) {
+                    std::cerr << "Error: expected library name after '-l'\n";
+                    return 1;
+                }
+                options.libs.emplace_back(argv[++i]);
+            }
         } else if(arg == "--emit-llvm") {
             options.emit_llvm = true;
         } else if(arg == "-O0") {

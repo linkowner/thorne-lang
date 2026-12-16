@@ -64,7 +64,7 @@ public:
 
     // Functions & Methods: `_L3add_xx` or `_LN4main6helperE_x` (raw for `main` and `extern`)
     static inline std::string mangle_func(const ast::FuncDecl& func, const std::vector<std::string>& scope_path = {}) {
-        if (func.is_extern || func.name == "main") {
+        if (func.is_extern || func.is_export_c || func.name == "main") {
             return func.name;
         }
 

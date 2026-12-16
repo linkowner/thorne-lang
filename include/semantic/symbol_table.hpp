@@ -25,7 +25,15 @@ struct FuncSymbol {
     ast::Type return_type;
     std::size_t required_params = 0;
     bool is_variadic = false;
-    SourceLocation loc{};
+    bool is_extern = false;
+    SourceLocation loc;
+};
+
+// --- Enum ---
+struct EnumSymbol {
+    std::string name;
+    std::unordered_map<std::string, int64_t> variants;
+    SourceLocation loc;
 };
 
 // --- Struct ---
@@ -51,6 +59,7 @@ class SymbolTable {
 private:
     std::vector<Scope> scopes; 
     std::unordered_map<std::string, StructSymbol> structs;
+    std::unordered_map<std::string, EnumSymbol> enums;
 public:
     SymbolTable() { enter_scope(); }
 
@@ -63,10 +72,16 @@ public:
     bool define_func(const std::string& name, FuncSymbol symbol);
     const FuncSymbol* lookup_func(const std::string& name) const;
 
-    bool define_struct(const std::string& name, StructSymbol symbol) {return structs.emplace(name, std::move(symbol)).second; }
+    bool define_struct(const std::string& name, StructSymbol symbol) { return structs.emplace(name, std::move(symbol)).second; }
     const StructSymbol* lookup_struct(const std::string& name) const {
         auto it = structs.find(name);
         return it != structs.end() ? &it->second : nullptr;
+    }
+
+    bool define_enum(const std::string& name, EnumSymbol sym) { return enums.emplace(name, std::move(sym)).second; }
+    const EnumSymbol* lookup_enum(const std::string& name) const {
+        auto it = enums.find(name);
+        return it != enums.end() ? &it->second : nullptr;
     }
 };
 
