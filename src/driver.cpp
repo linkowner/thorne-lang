@@ -31,12 +31,27 @@ using std::string;
 using std::vector;
 
 #ifdef LANG_HAS_LLD
-    #include <lld/Common/Driver.h>
+    #include <llvm/ADT/ArrayRef.h>
     #include <llvm/Support/raw_ostream.h>
-    #ifdef _WIN32
-        LLD_HAS_DRIVER(coff)
+    #if __has_include(<lld/Common/Driver.h>)
+        #include <lld/Common/Driver.h>
     #else
-        LLD_HAS_DRIVER(elf)
+        namespace lld {
+            struct CommonLinkerContext { static void destroy(); };
+            struct Result { int retCode; bool canRunAgain; };
+            namespace mingw {
+                bool link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
+            }
+            namespace coff {
+                Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
+            }
+            namespace elf {
+                Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
+            }
+            namespace macho {
+                Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
+            }
+        }
     #endif
 #endif
 
@@ -245,41 +260,156 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
     return true;
 }
 
-bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& options) {
+bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& options, string& used_linker) {
 #ifdef LANG_HAS_LLD
     {
-        string obj_str = obj_path.string();
+        std::string lld_out, lld_err;
+        llvm::raw_string_ostream out_os(lld_out), err_os(lld_err);
+
+#if defined(_WIN32) && defined(__MINGW32__)
+        fs::path mingw_lib;
+        fs::path mingw_gcc_lib;
+        fs::path probe_base;
+        if(auto cc = llvm::sys::findProgramByName("gcc")) {
+            probe_base = fs::path(*cc).parent_path().parent_path();
+        } else {
+            probe_base = get_executable_dir().parent_path();
+        }
+        if(fs::exists(probe_base / "x86_64-w64-mingw32" / "lib" / "crt2.o")) {
+            mingw_lib = probe_base / "x86_64-w64-mingw32" / "lib";
+        } else if(fs::exists(probe_base / "lib" / "crt2.o")) {
+            mingw_lib = probe_base / "lib";
+        }
+
+        if(!mingw_lib.empty()) {
+            fs::path gcc_root = probe_base / "lib" / "gcc" / "x86_64-w64-mingw32";
+            if(fs::exists(gcc_root)) {
+                for(const auto& entry : fs::directory_iterator(gcc_root)) {
+                    if(entry.is_directory() && fs::exists(entry.path() / "crtbegin.o")) {
+                        mingw_gcc_lib = entry.path();
+                        break;
+                    }
+                }
+            }
+
+            vector<string> owned_lld = {
+                "ld.lld",
+                "--threads=1",
+                "-m", "i386pep",
+                "-Bdynamic",
+                "-o", options.output_path.string(),
+                (mingw_lib / "crt2.o").string()
+            };
+            if(!mingw_gcc_lib.empty()) {
+                owned_lld.push_back((mingw_gcc_lib / "crtbegin.o").string());
+            }
+            owned_lld.push_back("-L" + mingw_lib.string());
+            if(!mingw_gcc_lib.empty()) {
+                owned_lld.push_back("-L" + mingw_gcc_lib.string());
+            }
+            for(const auto& dir : options.lib_paths) {
+                owned_lld.push_back("-L" + dir);
+            }
+
+            owned_lld.push_back(obj_path.string());
+
+            for(const auto& lib : options.libs) {
+                owned_lld.push_back("-l" + lib);
+            }
+
+            owned_lld.push_back("-lmingw32");
+            if(!mingw_gcc_lib.empty()) {
+                owned_lld.push_back("-lgcc");
+                owned_lld.push_back("-lgcc_eh");
+            }
+            owned_lld.push_back("-lmoldname");
+            owned_lld.push_back("-lmingwex");
+            owned_lld.push_back("-lmsvcrt");
+            owned_lld.push_back("-ladvapi32");
+            owned_lld.push_back("-lshell32");
+            owned_lld.push_back("-luser32");
+            owned_lld.push_back("-lkernel32");
+            if(!mingw_gcc_lib.empty()) {
+                owned_lld.push_back((mingw_gcc_lib / "crtend.o").string());
+            }
+
+            vector<const char*> lld_args;
+            lld_args.reserve(owned_lld.size());
+            for(const auto& a : owned_lld) lld_args.push_back(a.c_str());
+
+            bool linked = lld::mingw::link(lld_args, out_os, err_os, false, false);
+            lld::CommonLinkerContext::destroy();
+            if(linked) {
+                used_linker = "LLD (MinGW)";
+                return true;
+            }
+        }
+#elif defined(_WIN32)
         string out_arg = "/out:" + options.output_path.string();
         vector<string> owned_lld = {
             "lld-link",
-            obj_str,
+            "/threads:1",
+            obj_path.string(),
             out_arg,
             "/defaultlib:libcmt",
             "/defaultlib:oldnames"
         };
-        for(const auto& dir : options.lib_paths) {
-            owned_lld.push_back("/libpath:" + dir);
-        }
-        for(const auto& lib : options.libs) {
-            owned_lld.push_back(lib.ends_with(".lib") ? lib : (lib + ".lib"));
-        }
+        for(const auto& dir : options.lib_paths) owned_lld.push_back("/libpath:" + dir);
+        for(const auto& lib : options.libs) owned_lld.push_back(lib.ends_with(".lib") ? lib : (lib + ".lib"));
 
         vector<const char*> lld_args;
         lld_args.reserve(owned_lld.size());
-        for(const auto& a : owned_lld) {
-            lld_args.push_back(a.c_str());
-        }
+        for(const auto& a : owned_lld) lld_args.push_back(a.c_str());
 
-        std::string lld_out, lld_err;
-        llvm::raw_string_ostream out_os(lld_out), err_os(lld_err);
-#ifdef _WIN32
-        lld::Result res = lld::coff::link(lld_args, out_os, err_os, false, false);
-#else
-        lld::Result res = lld::elf::link(lld_args, out_os, err_os, false, false);
-#endif
-        if(res.retCode == 0) {
+        bool linked = (lld::coff::link(lld_args, out_os, err_os, false, false).retCode == 0);
+        lld::CommonLinkerContext::destroy();
+        if(linked) {
+            used_linker = "LLD (COFF)";
             return true;
         }
+#elif defined(__APPLE__)
+        vector<string> owned_lld = {
+            "ld64.lld",
+            "--threads=1",
+            obj_path.string(),
+            "-o", options.output_path.string(),
+            "-lSystem"
+        };
+        for(const auto& dir : options.lib_paths) owned_lld.push_back("-L" + dir);
+        for(const auto& lib : options.libs) owned_lld.push_back("-l" + lib);
+
+        vector<const char*> lld_args;
+        lld_args.reserve(owned_lld.size());
+        for(const auto& a : owned_lld) lld_args.push_back(a.c_str());
+
+        bool linked = (lld::macho::link(lld_args, out_os, err_os, false, false).retCode == 0);
+        lld::CommonLinkerContext::destroy();
+        if(linked) {
+            used_linker = "LLD (Mach-O)";
+            return true;
+        }
+#else
+        vector<string> owned_lld = {
+            "ld.lld",
+            "--threads=1",
+            obj_path.string(),
+            "-o", options.output_path.string(),
+            "-lc"
+        };
+        for(const auto& dir : options.lib_paths) owned_lld.push_back("-L" + dir);
+        for(const auto& lib : options.libs) owned_lld.push_back("-l" + lib);
+
+        vector<const char*> lld_args;
+        lld_args.reserve(owned_lld.size());
+        for(const auto& a : owned_lld) lld_args.push_back(a.c_str());
+
+        bool linked = (lld::elf::link(lld_args, out_os, err_os, false, false).retCode == 0);
+        lld::CommonLinkerContext::destroy();
+        if(linked) {
+            used_linker = "LLD (ELF)";
+            return true;
+        }
+#endif
     }
 #endif
 
@@ -319,6 +449,8 @@ bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& optio
             "Linking failed" + (err_msg.empty() ? "" : ": " + err_msg), Severity::Error);
         return false;
     }
+
+    used_linker = fs::path(*linker).filename().string();
     return true;
 }
 
@@ -412,11 +544,13 @@ bool Driver::build(const BuildOptions& options) {
     }
 
     step_msg(92, "Linking " + options.output_path.string() + "...");
-    bool ok = link_executable(temp_obj, options);
+    string used_linker;
+    bool ok = link_executable(temp_obj, options, used_linker);
 
     error_code ec;
     fs::remove(temp_obj, ec);
     if(ok) {
+        step_msg(96, "Linked via " + used_linker);
         step_msg(100, "Done -> " + options.output_path.string());
     }
     return ok;

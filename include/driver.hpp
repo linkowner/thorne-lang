@@ -27,7 +27,7 @@ struct BuildOptions {
 
     bool emit_llvm = false;
     bool optimize = true;
-    bool verbose = true;
+    bool verbose = false;
 };
 
 class Driver {
@@ -57,7 +57,7 @@ private:
     );
 
     bool emit_object_file(llvm::Module& module, const std::filesystem::path& obj_path, bool optimize);
-    bool link_executable(const std::filesystem::path& obj_path, const BuildOptions& options);
+    bool link_executable(const std::filesystem::path& obj_path, const BuildOptions& options,  std::string& used_linker);
 
 public:
     explicit Driver(DiagnosticEngine& diagnostics) : diagnostics(diagnostics) {}

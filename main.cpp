@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string_view>
@@ -18,7 +19,7 @@ namespace {
             << "  -l<lib>         Link against external library (e.g. -lvulkan-1)\n"
             << "  --emit-llvm     Emit textual LLVM IR (.ll) instead of native binary\n"
             << "  -O0             Disable -O2 optimizations\n"
-            << "  -q, --quiet     Suppress stage progress output\n"
+            << "  --verbose       Show stage progress output\n"
             << "  --all-errors    Show all errors instead of stopping at the first\n"
             << "  -v, --version   Show compiler's version\n"
             << "  -h, --help      Show this help message and exit\n";
@@ -27,7 +28,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if(argc < 2) {
-        std::cerr << "Usage: thornec <file...> [-o <output>] [--emit-llvm] [-O0] [-q|--quiet] [--all-errors]\n";
+        std::cerr << "Usage: thc <file...> [-o <output>] [--emit-llvm] [-O0] [--verbose] [--all-errors]\n";
         return 1;
     }
 
@@ -73,8 +74,8 @@ int main(int argc, char** argv) {
             options.emit_llvm = true;
         } else if(arg == "-O0") {
             options.optimize = false;
-        } else if(arg == "-q" || arg == "--quiet") {
-            options.verbose = false;
+        } else if(arg == "--verbose") {
+            options.verbose = true;
         } else if(arg == "--all-errors") {
             all_errors = true;
         } else {
@@ -108,5 +109,6 @@ int main(int argc, char** argv) {
     if(diagnostics.has_diagnostics()) {
         diagnostics.print_all();
     }
+
     return ok ? 0 : 1;
 }
