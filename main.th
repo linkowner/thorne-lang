@@ -1,155 +1,99 @@
 load io;
-load mem;
+load list;
 load methods;
 
-enum Op {
-    Push,
-    Pop,
-    Add,
-    Sub,
-    Mul,
-    Dup,
-    Swap,
-    Over,
-    Jmp,
-    Jnz,
-    Print,
-    Halt,
+struct PacketHeader {
+    i8 version;
+    i8 flags;
+    i16 opcode;
+    i32 payload_len;
+    int timestamp;
 }
 
-struct Inst {
-    Op op;
-    int arg;
+func add_i8(i8 a, i8 b) i8 {
+    return a + b;
 }
 
-struct VM {
-    *Inst code;
-    int code_len;
-    *int stack;
-    int sp;
-    int ip;
+func add_i16(i16 a, i16 b) i16 {
+    return a + b;
 }
 
-extend VM {
-    func push(int val) {
-        self.stack[self.sp] = val;
-        self.sp += 1;
-    }
-
-    func pop() int {
-        self.sp -= 1;
-        return self.stack[self.sp];
-    }
-
-    func peek() int {
-        return self.stack[self.sp - 1];
-    }
-
-    func run() int {
-        while self.ip < self.code_len {
-            let Inst inst = self.code[self.ip];
-            self.ip += 1;
-
-            switch inst.op {
-                case Op::Push {
-                    self.push(inst.arg);
-                }
-                case Op::Pop {
-                    self.pop();
-                }
-                case Op::Add {
-                    let int b = self.pop();
-                    let int a = self.pop();
-                    self.push(a + b);
-                }
-                case Op::Sub {
-                    let int b = self.pop();
-                    let int a = self.pop();
-                    self.push(a - b);
-                }
-                case Op::Mul {
-                    let int b = self.pop();
-                    let int a = self.pop();
-                    self.push(a * b);
-                }
-                case Op::Dup {
-                    self.push(self.peek());
-                }
-                case Op::Swap {
-                    let int b = self.pop();
-                    let int a = self.pop();
-                    self.push(b);
-                    self.push(a);
-                }
-                case Op::Over {
-                    self.push(self.stack[self.sp - 2]);
-                }
-                case Op::Jmp {
-                    self.ip = inst.arg;
-                }
-                case Op::Jnz {
-                    let int cond = self.pop();
-                    if cond != 0 {
-                        self.ip = inst.arg;
-                    }
-                }
-                case Op::Print {
-                    io::println("[VM OUT] " + self.peek().to_str());
-                }
-                case Op::Halt {
-                    if self.sp > 0 { return self.peek(); }
-                    return 0;
-                }
-            }
-        }
-        if self.sp > 0 { return self.peek(); }
-        return 0;
-    }
+func add_i32(i32 a, i32 b) i32 {
+    return a + b;
 }
 
-func emit(*Inst code, *int count, Op op, int arg = 0) {
-    code[*count] = Inst { op: op, arg: arg };
-    *count += 1;
+func add_int(int a, int b) int {
+    return a + b;
 }
 
 func main() int {
-    let *Inst program = mem::alloc(sizeof(Inst) * 32);
-    let int len = 0;
+    // 1. Sizes in bytes
+    io::println("sizeof: i8=" + sizeof(i8).to_str() +
+                " i16=" + sizeof(i16).to_str() +
+                " i32=" + sizeof(i32).to_str() +
+                " int=" + sizeof(int).to_str());
 
-    // Computes 5! (1 * 2 * 3 * 4 * 5 = 120)
-    // Stack holds: [acc, counter]
-    emit(program, &len, Op::Push, 1);     // 0: acc = 1
-    emit(program, &len, Op::Push, 5);     // 1: n = 5
+    // 2. Min/Max boundary literals & arithmetic per width
+    let i8 a8 = -127;
+    let i8 b8 = 127;
+    let i8 c8 = add_i8(100, 20);
+    let i8 rem8 = b8 % 10;
 
-    // Loop start (IP = 2):
-    emit(program, &len, Op::Dup);         // 2: [acc, n, n]
-    emit(program, &len, Op::Jnz, 6);      // 3: if n != 0 -> jump to 6
-    emit(program, &len, Op::Pop);         // 4: pop 0 -> [acc]
-    emit(program, &len, Op::Halt);        // 5: halt with acc on top
+    let i16 a16 = -32767;
+    let i16 b16 = 32767;
+    let i16 c16 = add_i16(1000, 2345);
+    let i16 rem16 = b16 % 100;
 
-    // Loop body (IP = 6): stack is [acc, n]
-    emit(program, &len, Op::Over);        // 6:  [acc, n, acc]
-    emit(program, &len, Op::Over);        // 7:  [acc, n, acc, n]
-    emit(program, &len, Op::Mul);         // 8:  [acc, n, acc * n]
-    emit(program, &len, Op::Print);       // 9:  print running product (5, 20, 60, 120, 120)
-    emit(program, &len, Op::Swap);        // 10: [acc, acc * n, n]
-    emit(program, &len, Op::Push, 1);     // 11: [acc, acc * n, n, 1]
-    emit(program, &len, Op::Sub);         // 12: [acc, acc * n, n - 1]
-    emit(program, &len, Op::Jmp, 2);      // 13: jump back to loop check
+    let i32 a32 = -2147483647;
+    let i32 b32 = 2147483647;
+    let i32 c32 = add_i32(100000, 250000);
 
-    let *int stack = mem::alloc(sizeof(int) * 256);
-    let VM vm = VM {
-        code: program,
-        code_len: len,
-        stack: stack,
-        sp: 0,
-        ip: 0,
+    let int a64 = -9000000000000000000;
+    let int b64 = 9000000000000000000;
+    let int c64 = add_int(a64, b64);
+
+    // 3. Monotonic widening: i8 -> i16 -> i32 -> int
+    let i16 w16 = c8;
+    let i32 w32 = w16;
+    let int w64 = w32;
+    io::println("widened chain (120): " + w64.to_str());
+    io::println("remainders: rem8=" + ((int)rem8).to_str() + " rem16=" + ((int)rem16).to_str());
+    io::println("add_i32=" + ((int)c32).to_str() + " add_int=" + c64.to_str());
+
+    // 4. Explicit narrowing casts
+    let int big = 300;
+    let i8 trunc8 = (i8)big;     // 300 -> 44 (0x12C & 0xFF)
+    let i16 trunc16 = (i16)70000; // 70000 -> 4464 (0x11170 & 0xFFFF)
+    io::println("narrowed: (i8)300=" + ((int)trunc8).to_str() + " (i16)70000=" + ((int)trunc16).to_str());
+
+    // 5. Comparisons across widths
+    if a8 < b8 && a16 < b16 && a32 < b32 && a64 < b64 {
+        io::println("min < max holds for all 4 integer widths!");
+    }
+
+    // 6. Struct layout with mixed integer widths
+    let PacketHeader pkt = PacketHeader {
+        version: 1,
+        flags: 4,
+        opcode: 512,
+        payload_len: 4096,
+        timestamp: 1735000000
     };
+    io::println("packet: v=" + ((int)pkt.version).to_str() +
+                " op=" + ((int)pkt.opcode).to_str() +
+                " len=" + ((int)pkt.payload_len).to_str() +
+                " ts=" + pkt.timestamp.to_str());
 
-    let int result = vm.run();
-    io::println("Final top of stack = " + result.to_str());
+    // 7. Generics + Fixed Arrays with i8 and i16
+    let [i8; 4] bytes = [10,20,30,40];
+    io::println("bytes sum=" + ((int)bytes.sum()).to_str() + " max=" + ((int)bytes.max()).to_str());
 
-    mem::dealloc(program);
-    mem::dealloc(stack);
+    let List<i16> shorts;
+    shorts.push(100);
+    shorts.push(250);
+    shorts.push(500);
+    io::println("List<i16> last=" + ((int)shorts.last()).to_str() + " len=" + shorts.len.to_str());
+    shorts.free();
+
     return 0;
 }

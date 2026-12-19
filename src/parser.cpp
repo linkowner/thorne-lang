@@ -2,6 +2,8 @@
 #include <iostream>
 #endif
 
+#include <algorithm>
+
 #include "parser.hpp"
 #include "config.hpp"
 
@@ -57,6 +59,8 @@ namespace {
 bool Parser::has_type() const {
     switch (peek().type) {
         case TokenType::Void:
+        case TokenType::Int8:
+        case TokenType::Int16:
         case TokenType::Int32:
         case TokenType::Int64:
         case TokenType::Float32:
@@ -72,6 +76,7 @@ bool Parser::has_type() const {
         case TokenType::Identifier:
             return peek(1).type == TokenType::Identifier ||
                    peek(1).type == TokenType::ColonColon ||
+                   peek(1).type == TokenType::Less ||
                    peek(1).type == TokenType::Semicolon ||
                    peek(1).type == TokenType::LBrace ||
                    peek(1).type == TokenType::RParen ||
@@ -91,6 +96,8 @@ bool Parser::is_cast_ahead() const {
 
     switch (peek(offset).type) {
         case TokenType::Void:
+        case TokenType::Int8:
+        case TokenType::Int16:
         case TokenType::Int32:
         case TokenType::Int64:
         case TokenType::Float32:
@@ -107,19 +114,23 @@ bool Parser::is_cast_ahead() const {
                 end += 2;
             }
             if(peek(end).type != TokenType::RParen) return false;
-            if(end > offset + 1) return true; // e.g. `(math::Vec2)x`
+            if(end > offset + 1) return true; // e.g. `(ns::type)x`
 
             // For `(*Ident)after` - it's a cast only if `after` starts an operand (not `.`, `[`, `;`, `)`, binary op)
             TokenType after = peek(end + 1).type;
-            return offset > 1 && (
-                after == TokenType::Identifier ||
-                after == TokenType::IntLiteral ||
-                after == TokenType::FloatLiteral ||
-                after == TokenType::StrLiteral ||
-                after == TokenType::LParen ||
-                after == TokenType::Ampersand ||
-                after == TokenType::Star
-            );
+            return after == TokenType::Identifier ||
+                   after == TokenType::IntLiteral ||
+                   after == TokenType::FloatLiteral ||
+                   after == TokenType::StrLiteral ||
+                   after == TokenType::CharLiteral ||
+                   after == TokenType::True ||
+                   after == TokenType::False ||
+                   after == TokenType::Null ||
+                   after == TokenType::LParen ||
+                   after == TokenType::Ampersand ||
+                   after == TokenType::Star ||
+                   after == TokenType::Bang ||
+                   after == TokenType::Minus;
         }
         default:
             return false;
@@ -133,6 +144,11 @@ ast::Type Parser::parse_type() {
     if(match(TokenType::LBracket)) {
         ast::Type elem_type = parse_type();
         consume(TokenType::Semicolon, "Expected ';' after array element type");
+        if (check(TokenType::Identifier)) {
+            string size_param(next().name);
+            consume(TokenType::RBracket, "Expected ']' after array size parameter");
+            return ast::make_array(move(elem_type), 0, move(size_param));
+        }
         const Token& size_tok = consume(TokenType::IntLiteral, "Expected array size integer literal");
         std::size_t size = static_cast<std::size_t>(std::stoull(string(size_tok.name)));
         consume(TokenType::RBracket, "Expected ']' after array size");
@@ -140,6 +156,8 @@ ast::Type Parser::parse_type() {
     }
 
     if(match(TokenType::Void))         return ast::make_type(ast::TypeKind::Void);
+    if(match(TokenType::Int8))         return ast::make_type(ast::TypeKind::Int8);
+    if(match(TokenType::Int16))        return ast::make_type(ast::TypeKind::Int16);
     if(match(TokenType::Int32))        return ast::make_type(ast::TypeKind::Int32);
     if(match(TokenType::Int64))        return ast::make_type(ast::TypeKind::Int64);
     if(match(TokenType::Float32))      return ast::make_type(ast::TypeKind::Float32);
@@ -162,11 +180,60 @@ ast::Type Parser::parse_type() {
     }
 
     if(check(TokenType::Identifier)) {
-        return ast::make_custom(parse_qualified_name());
+        string name = parse_qualified_name();
+        if (check(TokenType::Less)) {
+            return ast::make_custom(move(name), parse_type_args());
+        }
+        return ast::make_custom(move(name));
     }
 
     diagnostics.report(Stage::Parser, peek().location, "Expected type name");
     return nullptr;
+}
+
+vector<string> Parser::parse_type_params() {
+    vector<string> params;
+    if (!match(TokenType::Less)) return params;
+    do {
+        const Token& tok = consume(TokenType::Identifier, "Expected generic type parameter name");
+        params.emplace_back(tok.name);
+    } while (match(TokenType::Comma));
+    consume(TokenType::Greater, "Expected '>' after generic type parameters");
+    return params;
+}
+
+vector<ast::Type> Parser::parse_type_args() {
+    vector<ast::Type> args;
+    consume(TokenType::Less, "Expected '<'");
+    do {
+        args.push_back(parse_type());
+    } while (match(TokenType::Comma));
+    consume(TokenType::Greater, "Expected '>' after type arguments");
+    return args;
+}
+
+// Disambiguates <type> from `a < b` comparison
+bool Parser::looks_like_generic_args() const {
+    if (peek().type != TokenType::Less) return false;
+    int depth = 0;
+    std::size_t offset = 0;
+    while (true) {
+        TokenType tt = peek(offset).type;
+        if (tt == TokenType::Eof || tt == TokenType::Semicolon ||
+            tt == TokenType::LBrace || tt == TokenType::RBrace) {
+            return false;
+        }
+        if (tt == TokenType::Less) {
+            ++depth;
+        } else if (tt == TokenType::Greater) {
+            --depth;
+            if (depth == 0) {
+                TokenType after = peek(offset + 1).type;
+                return after == TokenType::LParen || after == TokenType::LBrace;
+            }
+        }
+        ++offset;
+    }
 }
 
 // --- Expressions ---
@@ -287,9 +354,14 @@ unique_ptr<ast::Expr> Parser::parse_primary() {
         return make_node<ast::SizeofExpr>(loc, std::move(target));
     }
 
-    // Identifier or Struct initializer
+    // Identifier, Generic, or Struct initializer
     if(check(TokenType::Identifier)) {
         string name = parse_qualified_name();
+
+        vector<ast::Type> type_args;
+        if(looks_like_generic_args()) {
+            type_args = parse_type_args();
+        }
 
         bool is_struct_init = check(TokenType::LBrace) && (
             peek(1).type == TokenType::RBrace ||
@@ -309,7 +381,20 @@ unique_ptr<ast::Expr> Parser::parse_primary() {
                 } while (match(TokenType::Comma) && !check(TokenType::RBrace));
             }
             consume(TokenType::RBrace, "Expected '}' after struct initializer");
-            return make_node<ast::StructInitExpr>(loc, move(name), move(fields));
+            return make_node<ast::StructInitExpr>(loc, move(name), move(fields), move(type_args));
+        }
+
+        if(!type_args.empty()) {
+            consume(TokenType::LParen, "Expected '(' after generic type arguments");
+            vector<unique_ptr<ast::Expr>> args;
+            if(!check(TokenType::RParen)) {
+                do {
+                    args.push_back(parse_expr());
+                } while (match(TokenType::Comma));
+            }
+            consume(TokenType::RParen, "Expected ')' after arguments");
+            auto callee = make_node<ast::VarExpr>(loc, move(name));
+            return make_node<ast::CallExpr>(loc, move(callee), move(args), move(type_args));
         }
 
         return make_node<ast::VarExpr>(loc, move(name));
@@ -518,16 +603,27 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
 }
 
 void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_prefix) {
+    std::vector<std::string> extend_type_params = parse_type_params();
+
     ast::Type target_type = parse_type();
     if(!ns_prefix.empty() && target_type && target_type->kind == ast::TypeKind::Custom &&
         target_type->name.find("::") == std::string::npos) {
-        target_type = ast::make_custom(ns_prefix + "::" + target_type->name);
+        target_type = ast::make_custom(ns_prefix + "::" + target_type->name, target_type->type_args);
+    }
+
+    if(target_type && target_type->kind == ast::TypeKind::Array && !target_type->array_size_param.empty()) {
+        if(std::find(extend_type_params.begin(), extend_type_params.end(), target_type->array_size_param) == extend_type_params.end()) {
+            extend_type_params.push_back(target_type->array_size_param);
+        }
     }
 
     bool ref_self = target_type &&
         (target_type->kind == ast::TypeKind::Custom || target_type->kind == ast::TypeKind::Array);
     ast::Type self_type = ref_self ? ast::make_ref(target_type) : target_type;
-    std::string prefix = ast::type_key(target_type) + "::";
+
+    std::string prefix = (target_type && target_type->kind == ast::TypeKind::Custom && !target_type->type_args.empty())
+        ? (target_type->name + "::")
+        : (ast::type_key(target_type) + "::");
 
     consume(TokenType::LBrace, "Expected '{' after extend target type");
     while (!check(TokenType::RBrace) && !is_at_end()) {
@@ -537,6 +633,13 @@ void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_pref
         self_param.loc = fn.loc;
         fn.params.insert(fn.params.begin(), std::move(self_param));
         fn.name = prefix + fn.name;
+
+        if(!extend_type_params.empty()) {
+            std::vector<std::string> combined_params = extend_type_params;
+            combined_params.insert(combined_params.end(), fn.type_params.begin(), fn.type_params.end());
+            fn.type_params = std::move(combined_params);
+        }
+
         program.functions.push_back(std::move(fn));
     }
     consume(TokenType::RBrace, "Expected '}' after extend body");
@@ -611,6 +714,7 @@ ast::FuncDecl Parser::parse_func_decl() {
     SourceLocation loc = previous().location;
 
     const Token& name_token = consume(TokenType::Identifier, "Expected function name");
+    auto type_params = parse_type_params();
     string name(name_token.name);
 
     consume(TokenType::LParen, "Expected '(' after function name");
@@ -628,14 +732,17 @@ ast::FuncDecl Parser::parse_func_decl() {
 
     ast::BlockStmt body = parse_block();
 
-    ast::FuncDecl decl(move(name), move(params), move(return_type), move(body));
+    ast::FuncDecl decl(move(name), move(params), move(return_type), move(body),
+                   false, false, false, move(type_params));
     decl.loc = loc;
     return decl;
 }
 
 ast::StructDecl Parser::parse_struct_decl() {
     SourceLocation loc = previous().location;
+    
     const Token& name_tok = consume(TokenType::Identifier, "Expected struct name");
+    auto type_params = parse_type_params();
     string name(name_tok.name);
 
     consume(TokenType::LBrace, "Expected '{' after struct name");
@@ -649,7 +756,7 @@ ast::StructDecl Parser::parse_struct_decl() {
     }
     consume(TokenType::RBrace, "Expected '}' after struct fields");
 
-    ast::StructDecl decl(move(name), move(fields));
+    ast::StructDecl decl(move(name), move(fields), move(type_params));
     decl.loc = loc;
     return decl;
 }

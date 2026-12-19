@@ -60,7 +60,7 @@ private:
     ast::Type check_expr(ast::Expr& expr, const ast::Type& expected = nullptr);
     ast::Type check_literal(ast::LiteralExpr& expr, const ast::Type& expected);
     ast::Type check_var(ast::VarExpr& expr);
-    ast::Type check_unary(ast::UnaryExpr& expr);
+    ast::Type check_unary(ast::UnaryExpr& expr, const ast::Type& expected);
     ast::Type check_binary(ast::BinaryExpr& expr);
     ast::Type check_call(ast::CallExpr& expr);
     ast::Type check_cast(ast::CastExpr& expr);

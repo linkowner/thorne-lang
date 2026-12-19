@@ -21,6 +21,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "semantic/type_checker.hpp"
+#include "semantic/monomorphizer.hpp"
 
 namespace fs = std::filesystem;
 
@@ -38,6 +39,42 @@ using std::vector;
         LLD_HAS_DRIVER(elf)
     #endif
 #endif
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace {
+std::filesystem::path get_executable_dir() {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH];
+    DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        return std::filesystem::path(buf).parent_path();
+    }
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t size = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        return std::filesystem::weakly_canonical(buf).parent_path();
+    }
+#else
+    char buf[4096];
+    ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (len > 0) {
+        buf[len] = '\0';
+        return std::filesystem::path(buf).parent_path();
+    }
+#endif
+    return std::filesystem::current_path();
+}
+
+} 
 
 namespace lang {
 namespace {
@@ -73,10 +110,17 @@ fs::path Driver::resolve_load_path(
         if(fs::exists(candidate)) return candidate;
     }
 
+    fs::path cur = get_executable_dir();
+    for(int depth = 0; depth < 4 && !cur.empty(); ++depth) {
+        fs::path candidate = cur / "std" / rel;
+        if(fs::exists(candidate)) return candidate;
+        cur = cur.parent_path();
+    }
+
     fs::path default_std = fs::current_path() / "std" / rel;
     if(fs::exists(default_std)) return default_std;
 
-    return fs::path("std") / rel;
+    return get_executable_dir() / "std" / rel;
 }
 
 bool Driver::load_module_recursive(
@@ -314,6 +358,11 @@ bool Driver::build(const BuildOptions& options) {
         }
 
         step_msg(base_pct, "Type checking " + mod_name + "...");
+        
+        Monomorphizer mono(diagnostics);
+        mono.run(unit.ast, imported_progs);
+        if (diagnostics.has_errors()) return false;
+        
         TypeChecker checker(diagnostics);
         checker.check(unit.ast, imported_progs);
         if(diagnostics.has_errors()) return false;

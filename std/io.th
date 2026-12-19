@@ -2,6 +2,7 @@ extern "C" func puts(str s) i32;
 extern "C" func printf(str fmt, ...) i32;
 extern "C" func scanf(str fmt, ...) i32;
 extern "C" func fflush(*void stream) i32;
+extern "C" func malloc(int size) *void;
 
 namespace io {
     func print(str s) {
@@ -13,7 +14,12 @@ namespace io {
         puts(s);
     }
 
-    func input(str buf) bool {
-        return scanf("%255s", buf) == 1;
+    func input(str prompt = "") str {
+        if prompt != "" {
+            io::print(prompt);
+        }
+        let *void buf = malloc(1024);
+        scanf("%1023[^\n]", buf);
+        return (str)buf;
     }
 }

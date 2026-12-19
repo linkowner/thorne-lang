@@ -19,6 +19,8 @@ namespace lang::ast {
 enum class TypeKind {
     Void,
 
+    Int8,
+    Int16,
     Int32,
     Int64,
 
@@ -113,6 +115,8 @@ inline std::string type_key(const Type& t) {
     if(!t) return "<null>";
     switch (t->kind) {
         case TypeKind::Void:    return "void";
+        case TypeKind::Int8:    return "i8";
+        case TypeKind::Int16:   return "i16";
         case TypeKind::Int32:   return "i32";
         case TypeKind::Int64:   return "int";
         case TypeKind::Float32: return "f32";

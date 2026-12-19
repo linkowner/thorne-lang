@@ -55,58 +55,63 @@ Token Lexer::error_token(string message) const {
 TokenType Lexer::get_keyword(string_view keyword) const {
     static const unordered_map<string_view, TokenType> keywords = {
         // Utils
-        {"load", TokenType::Load},
-        {"extend", TokenType::Extend},
+        {"load",        TokenType::Load},
+        {"extend",      TokenType::Extend},
 
-        {"extern", TokenType::Extern},
-        {"export", TokenType::Export},
+        {"extern",      TokenType::Extern},
+        {"export",      TokenType::Export},
 
         // Keywords
-        {"for", TokenType::For},
-        {"in", TokenType::In},
+        {"for",         TokenType::For},
+        {"in",          TokenType::In},
         
-        {"loop", TokenType::Loop},
-        {"while", TokenType::While},
+        {"loop",        TokenType::Loop},
+        {"while",       TokenType::While},
 
-        {"break", TokenType::Break},
-        {"continue", TokenType::Continue},
+        {"break",       TokenType::Break},
+        {"continue",    TokenType::Continue},
 
-        {"if", TokenType::If},
-        {"else", TokenType::Else},
+        {"if",          TokenType::If},
+        {"else",        TokenType::Else},
 
-        {"return", TokenType::Return},
+        {"return",      TokenType::Return},
 
-        {"enum", TokenType::Enum},
+        {"enum",        TokenType::Enum},
         
-        {"switch", TokenType::Switch},
-        {"case", TokenType::Case},
-        {"default", TokenType::Default},
+        {"switch",      TokenType::Switch},
+        {"case",        TokenType::Case},
+        {"default",     TokenType::Default},
 
-        {"sizeof", TokenType::Sizeof},
+        {"sizeof",      TokenType::Sizeof},
 
         // Declarations
-        {"let",   TokenType::Let},
-        {"const", TokenType::Const},
-        {"func", TokenType::Func},
-        {"struct", TokenType::Struct},
-        {"namespace", TokenType::Namespace},
+        {"let",         TokenType::Let},
+        {"const",       TokenType::Const},
+        {"func",        TokenType::Func},
+        {"struct",      TokenType::Struct},
+        {"namespace",   TokenType::Namespace},
 
         // Types
-        {"void",  TokenType::Void},
-        {"int",   TokenType::Int64},
-        {"i64",   TokenType::Int64},
-        {"i32",   TokenType::Int32},
-        {"float", TokenType::Float64},
-        {"f64",   TokenType::Float64},
-        {"f32",   TokenType::Float32},
-        {"bool",  TokenType::Bool},
-        {"char",  TokenType::Char},
-        {"str",   TokenType::Str},
+        {"void",        TokenType::Void},
+
+        {"int",         TokenType::Int64},
+        {"i64",         TokenType::Int64},
+        {"i32",         TokenType::Int32},
+        {"i16",         TokenType::Int16},
+        {"i8",          TokenType::Int8},
+
+        {"float",       TokenType::Float64},
+        {"f64",         TokenType::Float64},
+        {"f32",         TokenType::Float32},
+        
+        {"bool",        TokenType::Bool},
+        {"char",        TokenType::Char},
+        {"str",         TokenType::Str},
 
         // Literals
-        {"true",  TokenType::True},
-        {"false", TokenType::False},
-        {"null",  TokenType::Null},
+        {"true",        TokenType::True},
+        {"false",       TokenType::False},
+        {"null",        TokenType::Null},
     };
 
     if(auto it = keywords.find(keyword); it != keywords.end()) {

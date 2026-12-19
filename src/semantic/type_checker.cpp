@@ -15,6 +15,7 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
     // Register struct names (imported + local)
     for(const auto* imp : imports) {
         for(const auto& s : imp->structs) {
+            if(!s.type_params.empty()) continue;
             StructSymbol sym;
             sym.name = s.name;
             sym.loc = s.loc;
@@ -22,6 +23,7 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
         }
     }
     for(const auto& s : program.structs) {
+        if(!s.type_params.empty()) continue;
         StructSymbol sym;
         sym.name = s.name;
         sym.loc = s.loc;
@@ -43,20 +45,24 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
     // Validate struct fields (imported + local)
     for(const auto* imp : imports) {
         for(const auto& s : imp->structs) {
+            if(!s.type_params.empty()) continue;
             check_struct_decl(s);
         }
     }
     for(const auto& s : program.structs) {
+        if(!s.type_params.empty()) continue;
         check_struct_decl(s);
     }
 
     // Register top-level funcs (imported + local)
     for(const auto* imp : imports) {
         for(const auto& func : imp->functions) {
+            if(!func.type_params.empty()) continue;
             declare_func(func);
         }
     }
     for(const auto& func : program.functions) {
+        if(!func.type_params.empty()) continue;
         declare_func(func);
     }
 
@@ -76,10 +82,10 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
 
     // Local func bodies
     for(auto& func : program.functions) {
+        if(!func.type_params.empty()) continue;
         check_func_decl(func);
     }
 }
-
 
 void TypeChecker::error(SourceLocation loc, string message) const {
     diagnostics.report(
@@ -95,7 +101,8 @@ bool TypeChecker::is_numeric(const ast::Type& type) const {
 }
 bool TypeChecker::is_integer(const ast::Type& type) const {
     using enum ast::TypeKind;
-    return type && (type->kind == Int32 || type->kind == Int64);
+    return type && (type->kind == Int8 || type->kind == Int16 
+                 || type->kind == Int32 || type->kind == Int64);
 }
 bool TypeChecker::is_float(const ast::Type& type) const {
     using enum ast::TypeKind;
@@ -110,7 +117,20 @@ bool TypeChecker::is_assignable(const ast::Type& target, const ast::Type& value)
     if(ast::same_type(target, value)) return true;
 
     using enum ast::TypeKind;
-    if(target->kind == Int64 && value->kind == Int32) return true;
+    auto int_rank = [](ast::TypeKind k) -> int {
+        switch(k) {
+            case Int8:  return 1;
+            case Int16: return 2;
+            case Int32: return 3;
+            case Int64: return 4;
+            default:    return 0;
+        }
+    };
+
+    int tr = int_rank(target->kind);
+    int vr = int_rank(value->kind);
+    if(tr > 0 && vr > 0 && tr >= vr) return true;
+
     if(target->kind == Float64 && value->kind == Float32) return true;
 
     if(target->kind == Ptr && value->kind == Ptr) {
@@ -129,6 +149,8 @@ string TypeChecker::type_name(const ast::Type& type) const {
     switch(type->kind) {
         case Void:      return "void";
         
+        case Int8:      return "i8";
+        case Int16:     return "i16";
         case Int32:     return "i32";
         case Int64:     return "int";
 
@@ -654,7 +676,7 @@ ast::Type TypeChecker::check_expr(ast::Expr& expr, const ast::Type& expected) {
 
     if(auto* lit = dynamic_cast<ast::LiteralExpr*>(&expr))              result = check_literal(*lit, expected);
     else if(auto* var = dynamic_cast<ast::VarExpr*>(&expr))             result = check_var(*var);
-    else if(auto* un = dynamic_cast<ast::UnaryExpr*>(&expr))            result = check_unary(*un);
+    else if(auto* un = dynamic_cast<ast::UnaryExpr*>(&expr))            result = check_unary(*un, expected);
     else if(auto* bin = dynamic_cast<ast::BinaryExpr*>(&expr))          result = check_binary(*bin);
     else if(auto* cast = dynamic_cast<ast::CastExpr*>(&expr))           result = check_cast(*cast);
     else if(auto* sz = dynamic_cast<ast::SizeofExpr*>(&expr))           result = check_sizeof(*sz);
@@ -676,6 +698,18 @@ ast::Type TypeChecker::check_literal(ast::LiteralExpr& expr, const ast::Type& ex
     if(holds_alternative<string>(expr.value))         return ast::make_type(Str);
 
     if(auto* val = std::get_if<int64_t>(&expr.value)) {
+        if(expected && expected->kind == Int8) {
+            if(*val < numeric_limits<int8_t>::min() || *val > numeric_limits<int8_t>::max()) {
+                error(expr.loc, "Integer literal out of range for 'i8'");
+            }
+            return ast::make_type(Int8);
+        }
+        if(expected && expected->kind == Int16) {
+            if(*val < numeric_limits<int16_t>::min() || *val > numeric_limits<int16_t>::max()) {
+                error(expr.loc, "Integer literal out of range for 'i16'");
+            }
+            return ast::make_type(Int16);
+        }
         if(expected && expected->kind == Int32) {
             if(*val < numeric_limits<int32_t>::min() || *val > numeric_limits<int32_t>::max()) {
                 error(expr.loc, "Integer literal out of range for 'i32'");
@@ -722,8 +756,8 @@ ast::Type TypeChecker::check_var(ast::VarExpr& expr) {
     error(expr.loc, "Undefined variable '" + expr.name + "'");
     return nullptr;
 }
-ast::Type TypeChecker::check_unary(ast::UnaryExpr& expr) {
-    ast::Type operand_type = check_expr(*expr.operand);
+ast::Type TypeChecker::check_unary(ast::UnaryExpr& expr, const ast::Type& expected) {
+    ast::Type operand_type = check_expr(*expr.operand, expr.op == TokenType::Minus ? expected : nullptr);
     if(!operand_type) return nullptr;
 
     switch (expr.op) {
@@ -1000,10 +1034,8 @@ ast::Type TypeChecker::check_cast(ast::CastExpr& expr) {
     }
 
     using enum ast::TypeKind;
-    auto is_scalar = [](const ast::Type& t) {
-        return t->kind == Int32 || t->kind == Int64 ||
-               t->kind == Float32 || t->kind == Float64 ||
-               t->kind == Bool || t->kind == Char;
+    auto is_scalar = [this](const ast::Type& t) {
+        return is_numeric(t) || t->kind == Bool || t->kind == Char;
     };
 
     // Scalar to Scalar

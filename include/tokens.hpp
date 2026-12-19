@@ -1,5 +1,16 @@
 #ifndef TOKENS_HPP
 #define TOKENS_HPP
+#define THORNE_PRIMITIVES(X) \
+    X(Void,    Void,    "void",  llvm::Type::getVoidTy(context))   \
+    X(Int8,    Int8,    "i8",    llvm::Type::getInt8Ty(context))   \
+    X(Int16,   Int16,   "i16",   llvm::Type::getInt16Ty(context))  \
+    X(Int32,   Int32,   "i32",   llvm::Type::getInt32Ty(context))  \
+    X(Int64,   Int64,   "int",   llvm::Type::getInt64Ty(context))  \
+    X(Float32, Float32, "f32",   llvm::Type::getFloatTy(context))  \
+    X(Float64, Float64, "float", llvm::Type::getDoubleTy(context)) \
+    X(Bool,    Bool,    "bool",  llvm::Type::getInt1Ty(context))   \
+    X(Char,    Char,    "char",  llvm::Type::getInt8Ty(context))   \
+    X(Str,     Str,     "str",   llvm::PointerType::getUnqual(context))
 
 #include <cstddef>
 #include <string>
@@ -29,8 +40,10 @@ enum class TokenType {
     // Types 
     Void,
 
-    Int64, Int32,
-    Float64, Float32,
+    Int8, Int16,
+    Int32, Int64,
+
+    Float32, Float64,
 
     Str, Char, Bool,
 

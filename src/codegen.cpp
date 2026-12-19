@@ -41,6 +41,8 @@ llvm::Type* Codegen::to_llvm_type(const ast::Type& type) {
     using enum ast::TypeKind;
     switch (type->kind) {
         case Void:      return builder.getVoidTy();
+        case Int8:      return builder.getInt8Ty();
+        case Int16:     return builder.getInt16Ty();
         case Int32:     return builder.getInt32Ty();
         case Int64:     return builder.getInt64Ty();
         case Float32:   return builder.getFloatTy();
@@ -1038,7 +1040,7 @@ void Codegen::generate(const ast::Program& program, const vector<const ast::Prog
 
     // Register struct types (imported + local)
     auto register_struct = [&](const ast::StructDecl& s) {
-        if(struct_types.contains(s.name)) return;
+        if(!s.type_params.empty() || struct_types.contains(s.name)) return;
         struct_types[s.name] = llvm::StructType::create(context, Mangler::mangle_struct(s.name, scope_path));
         unsigned idx = 0;
         for(const auto& f : s.fields) {
@@ -1046,6 +1048,7 @@ void Codegen::generate(const ast::Program& program, const vector<const ast::Prog
         }
     };
     auto populate_struct = [&](const ast::StructDecl& s) {
+        if(!s.type_params.empty()) return;
         vector<llvm::Type*> field_tys;
         field_tys.reserve(s.fields.size());
         for(const auto& f : s.fields) {
@@ -1067,7 +1070,7 @@ void Codegen::generate(const ast::Program& program, const vector<const ast::Prog
     // Declare imported functions & globals as external symbols
     for(const auto* imp : imports) {
         for(const auto& func : imp->functions) {
-            if(!funcs.contains(func.name)) declare_func(func);
+            if(func.type_params.empty() && !funcs.contains(func.name)) declare_func(func);
         }
         for(const auto& g : imp->globals) {
             if(globals.contains(g.name)) continue;
@@ -1081,9 +1084,13 @@ void Codegen::generate(const ast::Program& program, const vector<const ast::Prog
     }
 
     // Declare local functions, define local globals, and generate local function bodies
-    for(const auto& func : program.functions) declare_func(func);
+    for(const auto& func : program.functions) {
+        if(func.type_params.empty()) declare_func(func);
+    }
     for(const auto& global : program.globals) gen_global(global);
-    for(const auto& func : program.functions) gen_func(func);
+    for(const auto& func : program.functions) {
+        if(func.type_params.empty()) gen_func(func);
+    }
 }
 void Codegen::print_ir() const {
     module->print(llvm::outs(), nullptr);

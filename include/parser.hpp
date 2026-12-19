@@ -73,6 +73,9 @@ private:
     bool has_type() const;
     bool is_cast_ahead() const;
     ast::Type parse_type();
+    std::vector<std::string> parse_type_params();
+    std::vector<ast::Type> parse_type_args();
+    bool looks_like_generic_args() const;
 
     // --- Expressions ---
     std::unique_ptr<ast::Expr> parse_expr();
