@@ -1,16 +1,16 @@
 #ifndef TOKENS_HPP
 #define TOKENS_HPP
-#define THORNE_PRIMITIVES(X) \
-    X(Void,    Void,    "void",  llvm::Type::getVoidTy(context))   \
-    X(Int8,    Int8,    "i8",    llvm::Type::getInt8Ty(context))   \
-    X(Int16,   Int16,   "i16",   llvm::Type::getInt16Ty(context))  \
-    X(Int32,   Int32,   "i32",   llvm::Type::getInt32Ty(context))  \
-    X(Int64,   Int64,   "int",   llvm::Type::getInt64Ty(context))  \
-    X(Float32, Float32, "f32",   llvm::Type::getFloatTy(context))  \
-    X(Float64, Float64, "float", llvm::Type::getDoubleTy(context)) \
-    X(Bool,    Bool,    "bool",  llvm::Type::getInt1Ty(context))   \
-    X(Char,    Char,    "char",  llvm::Type::getInt8Ty(context))   \
-    X(Str,     Str,     "str",   llvm::PointerType::getUnqual(context))
+#define THORNE_PRIMITIVES(PRIMITIVE) \
+    PRIMITIVE(Void,    Void,    "void")  \
+    PRIMITIVE(Int8,    Int8,    "i8")    \
+    PRIMITIVE(Int16,   Int16,   "i16")   \
+    PRIMITIVE(Int32,   Int32,   "i32")   \
+    PRIMITIVE(Int64,   Int64,   "int")   \
+    PRIMITIVE(Float32, Float32, "f32")   \
+    PRIMITIVE(Float64, Float64, "float") \
+    PRIMITIVE(Bool,    Bool,    "bool")  \
+    PRIMITIVE(Char,    Char,    "char")  \
+    PRIMITIVE(Str,     Str,     "str")
 
 #include <cstddef>
 #include <string>
@@ -38,14 +38,9 @@ enum class TokenType {
     Sizeof,
 
     // Types 
-    Void,
-
-    Int8, Int16,
-    Int32, Int64,
-
-    Float32, Float64,
-
-    Str, Char, Bool,
+    #define PRIMITIVE(tok, kind, kw) tok,
+    THORNE_PRIMITIVES(PRIMITIVE)
+    #undef PRIMITIVE
 
     // Type Literals
     IntLiteral, FloatLiteral,
@@ -96,6 +91,17 @@ struct Token {
     std::string name;
     SourceLocation location;
 };
+
+constexpr bool is_primitive_token(TokenType t) {
+    switch (t) {
+        #define PRIMITIVE(tok, kind, kw) case TokenType::tok:
+        THORNE_PRIMITIVES(PRIMITIVE)
+        #undef PRIMITIVE
+            return true;
+        default:
+            return false;
+    }
+}
 
 }
 #endif

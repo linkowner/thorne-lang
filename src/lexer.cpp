@@ -92,21 +92,9 @@ TokenType Lexer::get_keyword(string_view keyword) const {
         {"namespace",   TokenType::Namespace},
 
         // Types
-        {"void",        TokenType::Void},
-
-        {"int",         TokenType::Int64},
-        {"i64",         TokenType::Int64},
-        {"i32",         TokenType::Int32},
-        {"i16",         TokenType::Int16},
-        {"i8",          TokenType::Int8},
-
-        {"float",       TokenType::Float64},
-        {"f64",         TokenType::Float64},
-        {"f32",         TokenType::Float32},
-        
-        {"bool",        TokenType::Bool},
-        {"char",        TokenType::Char},
-        {"str",         TokenType::Str},
+        #define PRIMITIVE(tok, kind, kw) {kw, TokenType::tok},
+        THORNE_PRIMITIVES(PRIMITIVE)
+        #undef PRIMITIVE
 
         // Literals
         {"true",        TokenType::True},

@@ -147,20 +147,9 @@ string TypeChecker::type_name(const ast::Type& type) const {
     
     using enum ast::TypeKind;
     switch(type->kind) {
-        case Void:      return "void";
-        
-        case Int8:      return "i8";
-        case Int16:     return "i16";
-        case Int32:     return "i32";
-        case Int64:     return "int";
-
-        case Float32:   return "f32";
-        case Float64:   return "float";
-
-        case Bool:      return "bool";
-        
-        case Char:      return "char";
-        case Str:       return "str";
+        #define PRIMITIVE(tok, kind, kw) case ast::TypeKind::kind: return kw;
+        THORNE_PRIMITIVES(PRIMITIVE)
+        #undef PRIMITIVE
 
         case Ptr:       return "*" + type_name(type->inner);
         case Ref:       return "&" + type_name(type->inner);

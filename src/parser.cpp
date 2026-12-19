@@ -57,17 +57,9 @@ namespace {
 
 // --- Type Parsing ---
 bool Parser::has_type() const {
+    if(is_primitive_token(peek().type)) return true;
+
     switch (peek().type) {
-        case TokenType::Void:
-        case TokenType::Int8:
-        case TokenType::Int16:
-        case TokenType::Int32:
-        case TokenType::Int64:
-        case TokenType::Float32:
-        case TokenType::Float64:
-        case TokenType::Bool:
-        case TokenType::Char:
-        case TokenType::Str:
         case TokenType::Ampersand:  // &T
         case TokenType::Star:       // *T
         case TokenType::LBracket:   // [T]
@@ -94,17 +86,9 @@ bool Parser::is_cast_ahead() const {
         ++offset;
     }
 
+    if(is_primitive_token(peek(offset).type)) return true;
+
     switch (peek(offset).type) {
-        case TokenType::Void:
-        case TokenType::Int8:
-        case TokenType::Int16:
-        case TokenType::Int32:
-        case TokenType::Int64:
-        case TokenType::Float32:
-        case TokenType::Float64:
-        case TokenType::Bool:
-        case TokenType::Char:
-        case TokenType::Str:
         case TokenType::LBracket:
         case TokenType::Func:
             return true;
@@ -116,7 +100,7 @@ bool Parser::is_cast_ahead() const {
             if(peek(end).type != TokenType::RParen) return false;
             if(end > offset + 1) return true; // e.g. `(ns::type)x`
 
-            // For `(*Ident)after` - it's a cast only if `after` starts an operand (not `.`, `[`, `;`, `)`, binary op)
+            // For `(Ident)after` or `(*Ident)after` - it's a cast when `after` starts an operand
             TokenType after = peek(end + 1).type;
             return after == TokenType::Identifier ||
                    after == TokenType::IntLiteral ||
@@ -155,16 +139,7 @@ ast::Type Parser::parse_type() {
         return ast::make_array(move(elem_type), size);
     }
 
-    if(match(TokenType::Void))         return ast::make_type(ast::TypeKind::Void);
-    if(match(TokenType::Int8))         return ast::make_type(ast::TypeKind::Int8);
-    if(match(TokenType::Int16))        return ast::make_type(ast::TypeKind::Int16);
-    if(match(TokenType::Int32))        return ast::make_type(ast::TypeKind::Int32);
-    if(match(TokenType::Int64))        return ast::make_type(ast::TypeKind::Int64);
-    if(match(TokenType::Float32))      return ast::make_type(ast::TypeKind::Float32);
-    if(match(TokenType::Float64))      return ast::make_type(ast::TypeKind::Float64);
-    if(match(TokenType::Bool))         return ast::make_type(ast::TypeKind::Bool);
-    if(match(TokenType::Char))         return ast::make_type(ast::TypeKind::Char);
-    if(match(TokenType::Str))          return ast::make_type(ast::TypeKind::Str);
+    if (is_primitive_token(peek().type)) { return ast::primitive_from_token(next().type); }
 
     if(match(TokenType::Func)) {
         consume(TokenType::LParen, "Expected '(' after 'func' in type");

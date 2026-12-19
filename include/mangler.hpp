@@ -40,14 +40,10 @@ public:
 
         using enum ast::TypeKind;
         switch (type->kind) {
-            case Void:    return "v";
-            case Int32:   return "i";
-            case Int64:   return "x";
-            case Float32: return "f";
-            case Float64: return "d";
-            case Bool:    return "b";
-            case Char:    return "c";
-            case Str:     return "s";
+            #define PRIMITIVE(tok, kind, kw) case ast::TypeKind::kind: return kw;
+            THORNE_PRIMITIVES(PRIMITIVE)
+            #undef PRIMITIVE
+
             case Ptr:     return "P" + mangle_type(type->inner);
             case Ref:     return "R" + mangle_type(type->inner);
             case Array:   return "A" + std::to_string(type->array_size) + "_" + mangle_type(type->inner);

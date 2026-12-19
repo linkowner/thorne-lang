@@ -17,19 +17,9 @@ namespace lang::ast {
 
 // --- Types ---
 enum class TypeKind {
-    Void,
-
-    Int8,
-    Int16,
-    Int32,
-    Int64,
-
-    Float32,
-    Float64,
-
-    Bool,
-    Char,
-    Str,
+    #define PRIMITIVE(tok, kind, kw) kind,
+    THORNE_PRIMITIVES(PRIMITIVE)
+    #undef PRIMITIVE
 
     Ref, 
     Ptr,
@@ -114,18 +104,12 @@ inline bool same_type(const Type& a, const Type& b) {
 inline std::string type_key(const Type& t) {
     if(!t) return "<null>";
     switch (t->kind) {
-        case TypeKind::Void:    return "void";
-        case TypeKind::Int8:    return "i8";
-        case TypeKind::Int16:   return "i16";
-        case TypeKind::Int32:   return "i32";
-        case TypeKind::Int64:   return "int";
-        case TypeKind::Float32: return "f32";
-        case TypeKind::Float64: return "float";
-        case TypeKind::Bool:    return "bool";
-        case TypeKind::Char:    return "char";
-        case TypeKind::Str:     return "str";
-        case TypeKind::Ptr:     return "*" + type_key(t->inner);
-        case TypeKind::Ref:     return "&" + type_key(t->inner);
+        #define PRIMITIVE(tok, kind, kw) case TypeKind::kind: return kw;
+        THORNE_PRIMITIVES(PRIMITIVE)
+        #undef PRIMITIVE
+
+        case TypeKind::Ptr:    return "*" + type_key(t->inner);
+        case TypeKind::Ref:    return "&" + type_key(t->inner);
         case TypeKind::Array: {
             std::string len_str = t->array_size_param.empty() ? std::to_string(t->array_size) : t->array_size_param;
             return "[" + type_key(t->inner) + "; " + len_str + "]";
@@ -149,6 +133,15 @@ inline std::string type_key(const Type& t) {
         }
     }
     return "<unknown>";
+}
+
+inline Type primitive_from_token(TokenType t) {
+    switch (t) {
+        #define PRIMITIVE(tok, kind, kw) case TokenType::tok: return make_type(TypeKind::kind);
+        THORNE_PRIMITIVES(PRIMITIVE)
+        #undef PRIMITIVE
+        default: return nullptr;
+    }
 }
 
 // --- Base Structs --- 
