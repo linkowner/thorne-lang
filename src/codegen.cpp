@@ -219,7 +219,7 @@ void Codegen::gen_func(const ast::FuncDecl& func) {
 
     gen_block(func.body, false);
 
-    if(!builder.GetInsertBlock()->hasTerminator()) {
+    if(!builder.GetInsertBlock()->getTerminator()) {
         if(llvm_func->getReturnType()->isVoidTy()) {
             builder.CreateRetVoid();
         } else {
@@ -307,7 +307,7 @@ void Codegen::gen_block(const ast::BlockStmt& block, bool create_scope) {
     if(create_scope) enter_scope();
     for(const auto& stmt : block.stmts) {
         auto* bb = builder.GetInsertBlock();
-        if(!bb || bb->hasTerminator()) break;
+        if(!bb || bb->getTerminator()) break;
         if(stmt) gen_stmt(*stmt);
     }
     if(create_scope) exit_scope();
@@ -410,7 +410,7 @@ void Codegen::gen_if(const ast::IfStmt& stmt) {
     // Then branch
     builder.SetInsertPoint(then_bb);
     gen_block(stmt.then_branch, true);
-    if(!builder.GetInsertBlock()->hasTerminator()) {
+    if(!builder.GetInsertBlock()->getTerminator()) {
         builder.CreateBr(merge_bb);
     }
 
@@ -418,7 +418,7 @@ void Codegen::gen_if(const ast::IfStmt& stmt) {
     if(else_bb) {
         builder.SetInsertPoint(else_bb);
         gen_stmt(*stmt.else_branch);
-        if(!builder.GetInsertBlock()->hasTerminator()) {
+        if(!builder.GetInsertBlock()->getTerminator()) {
             builder.CreateBr(merge_bb);
         }
     }
@@ -443,7 +443,7 @@ void Codegen::gen_while(const ast::WhileStmt& stmt) {
     loop_stack.push_back({cond_bb, end_bb});
     gen_block(stmt.body, true);
     loop_stack.pop_back();
-    if(!builder.GetInsertBlock()->hasTerminator()) {
+    if(!builder.GetInsertBlock()->getTerminator()) {
         builder.CreateBr(cond_bb);
     }
 
@@ -483,7 +483,7 @@ void Codegen::gen_for(const ast::ForStmt& stmt) {
     loop_stack.push_back({step_bb, end_bb});
     gen_block(stmt.body, true);
     loop_stack.pop_back();
-    if(!builder.GetInsertBlock()->hasTerminator()) {
+    if(!builder.GetInsertBlock()->getTerminator()) {
         builder.CreateBr(step_bb);
     }
 
@@ -508,7 +508,7 @@ void Codegen::gen_loop(const ast::LoopStmt& stmt) {
     loop_stack.push_back({body_bb, end_bb});
     gen_block(stmt.body, true);
     loop_stack.pop_back();
-    if(!builder.GetInsertBlock()->hasTerminator()) {
+    if(!builder.GetInsertBlock()->getTerminator()) {
         builder.CreateBr(body_bb);
     }
 
@@ -555,7 +555,7 @@ void Codegen::gen_switch(const ast::SwitchStmt& stmt) {
     for(std::size_t i = 0; i < stmt.cases.size(); ++i) {
         builder.SetInsertPoint(case_bbs[i]);
         gen_block(stmt.cases[i].body, true);
-        if(!builder.GetInsertBlock()->hasTerminator()) {
+        if(!builder.GetInsertBlock()->getTerminator()) {
             builder.CreateBr(merge_bb);
         }
     }
