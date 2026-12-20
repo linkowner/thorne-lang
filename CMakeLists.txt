@@ -63,6 +63,8 @@ else()
         core
         support
         irreader
+        linker
+        passes
         target
         mc
         native
