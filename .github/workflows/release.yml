@@ -26,6 +26,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup MSYS2 MinGW64 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-llvm
+            mingw-w64-x86_64-lld
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install -y innosetup
+          echo "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -36,22 +56,32 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install cmake ninja llvm lld
 
-      - name: Install dependencies (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install -y innosetup
-          echo "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
       - name: Install VS Code extension dependencies
         working-directory: vscode-ext
         run: npm install
 
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_MINGW_DIRECT_LLVM=OFF
+      - name: Configure & Release (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_MINGW_DIRECT_LLVM=ON
+          cmake -P release.cmake
 
-      - name: Run release.cmake
-        run: cmake -P release.cmake
+      - name: Configure & Release (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          LLVM_CMAKE_DIR=$(llvm-config --cmakedir)
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_MINGW_DIRECT_LLVM=OFF -DLLVM_DIR="$LLVM_CMAKE_DIR"
+          cmake -P release.cmake
+
+      - name: Configure & Release (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          BREW_PREFIX=$(brew --prefix)
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_MINGW_DIRECT_LLVM=OFF \
+            -DLLVM_DIR="$BREW_PREFIX/opt/llvm/lib/cmake/llvm" \
+            -DLLD_DIR="$BREW_PREFIX/opt/lld/lib/cmake/lld"
+          cmake -P release.cmake
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
