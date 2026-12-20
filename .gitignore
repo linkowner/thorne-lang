@@ -1,6 +1,9 @@
 # CMake Build
 build/
+release/
+cmake-release-*/
 cmake-build-*/
+dist/
 out/
 
 # Binaries
@@ -9,6 +12,7 @@ out/
 *.o
 *.lib
 *.a
+*.vsix
 
 # Code
 *.th

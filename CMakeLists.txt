@@ -103,3 +103,40 @@ target_link_libraries(thc PRIVATE lang_core)
 set_target_properties(thc PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )
+
+# --- static C++ runtime on MinGW ---
+if(MINGW)
+    target_link_options(thc PRIVATE
+        -static-libgcc
+        -static-libstdc++
+        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+    )
+endif()
+
+# --- packaging & install rules ---
+install(TARGETS thc RUNTIME DESTINATION bin)
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/std")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/std/" DESTINATION std)
+endif()
+
+if(WIN32 AND MINGW)
+    install(CODE "
+        file(GET_RUNTIME_DEPENDENCIES
+            EXECUTABLES \"\${CMAKE_INSTALL_PREFIX}/bin/thc.exe\"
+            RESOLVED_DEPENDENCIES_VAR _r_deps
+            UNRESOLVED_DEPENDENCIES_VAR _u_deps
+            DIRECTORIES \"${MINGW_BIN_DIR}\"
+            PRE_EXCLUDE_REGEXES \"api-ms-.*\" \"ext-ms-.*\"
+            POST_EXCLUDE_REGEXES \".*[Ss]ystem32.*\"
+        )
+        foreach(_file \${_r_deps})
+            file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/bin\" TYPE FILE FILES \"\${_file}\")
+        endforeach()
+    ")
+endif()
+
+set(CPACK_PACKAGE_NAME "Thorne")
+set(CPACK_PACKAGE_VERSION "1.0.0")
+set(CPACK_GENERATOR "ZIP")
+include(CPack)

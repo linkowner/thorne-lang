@@ -573,7 +573,6 @@ bool Driver::check_buffer(
 
     Parser parser(tokens, diagnostics);
     ast::Program main_prog = parser.parse();
-    if(diagnostics.has_errors()) return false;
 
     unordered_map<string, ModuleUnit> modules;
     unordered_set<string> visiting;
@@ -605,13 +604,10 @@ bool Driver::check_buffer(
         }
 
         mono.run(unit.ast, imported_progs);
-        if(diagnostics.has_errors()) return false;
-
         TypeChecker checker(diagnostics);
         checker.check(unit.ast, imported_progs);
-        if(diagnostics.has_errors()) return false;
     }
-    return true;
+    return !diagnostics.has_errors();
 }
 
 vector<Driver::CompletionSymbol> Driver::get_completions(
