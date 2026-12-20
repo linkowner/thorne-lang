@@ -365,7 +365,7 @@ void Codegen::gen_block(const ast::BlockStmt& block, bool create_scope) {
 }
 
 void Codegen::gen_stmt(const ast::Stmt& stmt) {
-    if(auto* u  = dynamic_cast<const ast::UseDecl*>(&stmt))     return;
+    if(dynamic_cast<const ast::UseDecl*>(&stmt))     return;
     if(auto* v  = dynamic_cast<const ast::VarDecl*>(&stmt))     return gen_var_decl(*v);
     if(auto* fn = dynamic_cast<const ast::FuncDecl*>(&stmt))    { declare_func(*fn); return gen_func(*fn); }
     if(auto* b  = dynamic_cast<const ast::BlockStmt*>(&stmt))   return gen_block(*b, true);
@@ -882,6 +882,7 @@ llvm::Value* Codegen::gen_binary(const ast::BinaryExpr& expr) {
 }
 
 llvm::Value* Codegen::gen_call(const ast::CallExpr& expr) {
+    if(expr.resolved_cast) return gen_cast(*expr.resolved_cast);
     // Direct call by function name
     if(auto* callee_var = dynamic_cast<const ast::VarExpr*>(expr.callee.get())) {
         if(auto fit = funcs.find(callee_var->name); fit != funcs.end()) {

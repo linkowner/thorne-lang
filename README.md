@@ -12,6 +12,7 @@ optional `install.sh` copies the distribution to `~/.thorne`, adds its
 `bin` directory to your shell PATH and, if `code` is available, installs the
 bundled VS Code extension. Without the `code` command, use VS Code's
 **Extensions: Install from VSIX…** and select the file under `vscode/`.
+Keep `LICENSE` and `THIRD_PARTY_NOTICES` when redistributing the binary.
 
 The macOS packaging workflow targets **Apple Silicon (arm64), macOS 15+**.
 The archive includes the required non-system dynamic libraries; keep

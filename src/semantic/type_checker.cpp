@@ -1061,6 +1061,33 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
     }
 }
 ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
+    if(expr.resolved_cast) return check_cast(*expr.resolved_cast);
+    if(expr.pointer_cast_hint && expr.args.size() == 1) {
+        const ast::Expr* base = expr.callee.get();
+        while(auto* unary = dynamic_cast<const ast::UnaryExpr*>(base)) base = unary->operand.get();
+        if(auto* name = dynamic_cast<const ast::VarExpr*>(base)) {
+            auto visible = [&](const auto& lookup) {
+                return resolve_in_ns(current_namespace, use_scopes, name->name, lookup);
+            };
+            const bool names_value =
+                visible([&](const auto& key) { return symbols.lookup_var(key); }) ||
+                visible([&](const auto& key) { return symbols.lookup_func(key); });
+            auto target = expr.pointer_cast_hint;
+            while(target && target->kind == ast::TypeKind::Ptr) target = target->inner;
+            const bool names_type = target && (target->kind != ast::TypeKind::Custom ||
+                resolve_in_ns(current_namespace, use_scopes, target->name,
+                              [&](const auto& key) { return symbols.lookup_struct(key); }) ||
+                resolve_in_ns(current_namespace, use_scopes, target->name,
+                              [&](const auto& key) { return symbols.lookup_enum(key); }));
+            if(!names_value && names_type) {
+                expr.resolved_cast = std::make_unique<ast::CastExpr>(expr.pointer_cast_hint, move(expr.args.front()));
+                expr.resolved_cast->loc = expr.loc;
+                expr.args.clear();
+                return check_cast(*expr.resolved_cast);
+            }
+        }
+    }
+
     // Extension / Type method call
     if(auto* mem = dynamic_cast<ast::MemberExpr*>(expr.callee.get())) {
         ast::Type obj_t = check_expr(*mem->object);

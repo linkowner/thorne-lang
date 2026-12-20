@@ -6,7 +6,8 @@ install_dir="$HOME/.thorne"
 # Don't touch the user's configuration if this build can't start here.
 "$package_dir/bin/thc" --version
 mkdir -p "$install_dir"
-cp -R "$package_dir/bin" "$package_dir/std" "$package_dir/vscode" "$package_dir/notices" "$package_dir/LICENSE" "$install_dir/"
+cp -R "$package_dir/bin" "$package_dir/std" "$package_dir/vscode" "$install_dir/"
+cp "$package_dir/LICENSE" "$package_dir/THIRD_PARTY_NOTICES" "$install_dir/"
 shell_rc="$HOME/.bashrc"
 if [[ "${SHELL:-}" == *zsh ]]; then shell_rc="$HOME/.zshrc"; fi
 path_line='export PATH="$HOME/.thorne/bin:$PATH"'

@@ -25,6 +25,23 @@ namespace lang {
 
 // --- Internal Helpers ---
 namespace {
+    ast::Type named_pointer_type(const ast::Expr* expr) {
+        std::size_t levels = 0;
+        while(auto* unary = dynamic_cast<const ast::UnaryExpr*>(expr)) {
+            if(unary->op != TokenType::Star) return nullptr;
+            expr = unary->operand.get();
+            ++levels;
+        }
+        const auto* name = dynamic_cast<const ast::VarExpr*>(expr);
+        if(!name || levels == 0) return nullptr;
+        auto type = ast::make_custom(name->name);
+        while(levels > 0) {
+            type = ast::make_ptr(std::move(type));
+            --levels;
+        }
+        return type;
+    }
+
     int64_t integer_literal(const Token& token, DiagnosticEngine& diagnostics, bool negative = false) {
         uint64_t magnitude = 0;
         const auto first = token.name.data();
@@ -279,7 +296,9 @@ unique_ptr<ast::Expr> Parser::parse_unary() {
 }
 
 unique_ptr<ast::Expr> Parser::parse_postfix() {
+    const bool grouped = check(TokenType::LParen);
     auto expr = parse_primary();
+    auto pointer_cast_hint = grouped ? named_pointer_type(expr.get()) : nullptr;
 
     while (true) {
         if(match(TokenType::LParen)) {
@@ -291,7 +310,9 @@ unique_ptr<ast::Expr> Parser::parse_postfix() {
                 } while (match(TokenType::Comma) && !is_at_end());
             }
             consume(TokenType::RParen, "Expected ')' after arguments");
-            expr = make_node<ast::CallExpr>(loc, move(expr), move(args));
+            auto call = make_node<ast::CallExpr>(loc, move(expr), move(args));
+            if(call->args.size() == 1) call->pointer_cast_hint = move(pointer_cast_hint);
+            expr = move(call);
         } else if(match(TokenType::LBracket)) {
             SourceLocation loc = previous().location;
             auto index = parse_expr();
@@ -307,6 +328,7 @@ unique_ptr<ast::Expr> Parser::parse_postfix() {
         } else {
             break;
         }
+        pointer_cast_hint.reset();
     }
 
     return expr;

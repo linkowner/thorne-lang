@@ -131,6 +131,7 @@ unique_ptr<ast::Expr> Monomorphizer::clone_expr(const ast::Expr& expr, const Typ
         return n;
     }
     if(auto* call = dynamic_cast<const ast::CallExpr*>(&expr)) {
+        if(call->resolved_cast) return clone_expr(*call->resolved_cast, tsub, csub);
         vector<unique_ptr<ast::Expr>> args;
         args.reserve(call->args.size());
         for(const auto& a : call->args) {
@@ -142,6 +143,7 @@ unique_ptr<ast::Expr> Monomorphizer::clone_expr(const ast::Expr& expr, const Typ
             targs.push_back(subst_type(ta, tsub, csub));
         }
         auto n = make_unique<ast::CallExpr>(clone_expr(*call->callee, tsub, csub), move(args), move(targs));
+        n->pointer_cast_hint = subst_type(call->pointer_cast_hint, tsub, csub);
         n->loc = call->loc;
         return n;
     }
@@ -380,7 +382,7 @@ string Monomorphizer::instantiate_func(const string& base_name, const vector<ast
     return mangled;
 }
 
-void Monomorphizer::ensure_method_on_type(const ast::Type& receiver_t, const string& method_name, SourceLocation loc) {
+void Monomorphizer::ensure_method_on_type(const ast::Type& receiver_t, const string& method_name) {
     if(!receiver_t) return;
 
     auto instantiate_matched = [&](const ast::FuncDecl* fn, const string& concrete_name,
@@ -576,6 +578,7 @@ ast::Type Monomorphizer::guess_expr_type(const ast::Expr& expr) {
             }
         }
         if(auto t = guess_expr_type(*call->callee); t && t->kind == ast::TypeKind::Func) return t->inner;
+        if(call->pointer_cast_hint) return call->pointer_cast_hint;
     }
     if(auto* st = dynamic_cast<const ast::StructInitExpr*>(&expr)) {
         return ast::make_custom(st->struct_name);
@@ -712,6 +715,7 @@ void Monomorphizer::rewrite_expr(ast::Expr& expr) {
             st->type_args.clear();
         }
     } else if(auto* call = dynamic_cast<ast::CallExpr*>(&expr)) {
+        rewrite_type(call->pointer_cast_hint, call->loc);
         rewrite_expr(*call->callee);
         for(auto& a : call->args) rewrite_expr(*a);
         if(auto* mem = dynamic_cast<ast::MemberExpr*>(call->callee.get())) {
@@ -720,7 +724,7 @@ void Monomorphizer::rewrite_expr(ast::Expr& expr) {
                 recv_t = recv_t->inner;
             }
             if(recv_t) {
-                ensure_method_on_type(recv_t, mem->member, call->loc);
+                ensure_method_on_type(recv_t, mem->member);
             }
         } else if(auto* cv = dynamic_cast<ast::VarExpr*>(call->callee.get())) {
             auto fit = func_templates.find(cv->name);

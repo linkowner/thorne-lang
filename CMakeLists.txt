@@ -76,8 +76,7 @@ else()
     target_link_libraries(lang_core PUBLIC ${LLVM_LIBS})
 endif()
 
-# The native compiler driver supplies its platform's CRT, SDK and system libraries.
-# Do not link the in-process LLD frontend libraries (not used by LLVM 22+ or on macOS).
+# Native linking uses the platform's compiler driver to supply its CRT, SDK and system libraries.
 
 # --- executable ---
 add_executable(thc main.cpp)
@@ -100,8 +99,7 @@ endif()
 
 # --- packaging & install rules ---
 install(TARGETS thc RUNTIME DESTINATION bin)
-install(FILES LICENSE DESTINATION .)
-install(DIRECTORY packaging/notices/ DESTINATION notices)
+install(FILES LICENSE THIRD_PARTY_NOTICES DESTINATION .)
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/std")
     install(DIRECTORY "${CMAKE_SOURCE_DIR}/std/" DESTINATION std)
@@ -117,6 +115,9 @@ if(WIN32 AND MINGW)
             PRE_EXCLUDE_REGEXES \"api-ms-.*\" \"ext-ms-.*\"
             POST_EXCLUDE_REGEXES \".*[Ss]ystem32.*\"
         )
+        if(_u_deps)
+            message(FATAL_ERROR \"Unresolved runtime dependencies: \${_u_deps}\")
+        endif()
         foreach(_file \${_r_deps})
             file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/bin\" TYPE FILE FILES \"\${_file}\")
         endforeach()
