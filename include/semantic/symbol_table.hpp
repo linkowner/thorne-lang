@@ -26,6 +26,7 @@ struct FuncSymbol {
     std::size_t required_params = 0;
     bool is_variadic = false;
     bool is_extern = false;
+    bool is_const = false;
     SourceLocation loc;
 };
 

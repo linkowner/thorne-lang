@@ -29,6 +29,10 @@ using std::error_code;
 using std::move;
 using std::string;
 using std::vector;
+using std::unordered_map;
+using std::unordered_set;
+using std::optional;
+using std::string_view;
 
 #ifdef LANG_HAS_LLD
     #include <llvm/ADT/ArrayRef.h>
@@ -65,28 +69,28 @@ using std::vector;
 #endif
 
 namespace {
-std::filesystem::path get_executable_dir() {
+fs::path get_executable_dir() {
 #ifdef _WIN32
     wchar_t buf[MAX_PATH];
     DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (len > 0 && len < MAX_PATH) {
-        return std::filesystem::path(buf).parent_path();
+        return fs::path(buf).parent_path();
     }
 #elif defined(__APPLE__)
     char buf[4096];
     uint32_t size = sizeof(buf);
     if (_NSGetExecutablePath(buf, &size) == 0) {
-        return std::filesystem::weakly_canonical(buf).parent_path();
+        return fs::weakly_canonical(buf).parent_path();
     }
 #else
     char buf[4096];
     ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (len > 0) {
         buf[len] = '\0';
-        return std::filesystem::path(buf).parent_path();
+        return fs::path(buf).parent_path();
     }
 #endif
-    return std::filesystem::current_path();
+    return fs::current_path();
 }
 
 } 
@@ -142,8 +146,8 @@ bool Driver::load_module_recursive(
     const fs::path& file_path,
     SourceLocation load_loc,
     const vector<fs::path>& search_paths,
-    std::unordered_map<string, ModuleUnit>& modules,
-    std::unordered_set<string>& visiting,
+    unordered_map<string, ModuleUnit>& modules,
+    unordered_set<string>& visiting,
     vector<string>& topo_order
 ) {
     error_code ec;
@@ -263,7 +267,7 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
 bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& options, string& used_linker) {
 #ifdef LANG_HAS_LLD
     {
-        std::string lld_out, lld_err;
+        string lld_out, lld_err;
         llvm::raw_string_ostream out_os(lld_out), err_os(lld_err);
 
 #if defined(_WIN32) && defined(__MINGW32__)
@@ -457,15 +461,15 @@ bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& optio
 bool Driver::build(const BuildOptions& options) {
     if(options.input_files.empty()) return false;
 
-    auto step_msg = [&](int pct, std::string_view msg) {
+    auto step_msg = [&](int pct, string_view msg) {
         if(!options.verbose) return;
         std::cout << "[" << pct << "%] " << msg << '\n';
     };
 
     step_msg(10, "Parsing & resolving modules...");
 
-    std::unordered_map<string, ModuleUnit> modules;
-    std::unordered_set<string> visiting;
+    unordered_map<string, ModuleUnit> modules;
+    unordered_set<string> visiting;
     vector<string> topo_order;
 
     for(const auto& file : options.input_files) {
@@ -476,6 +480,7 @@ bool Driver::build(const BuildOptions& options) {
 
     auto combined = std::make_unique<llvm::Module>("program", context);
     llvm::Linker linker(*combined);
+    Monomorphizer mono(diagnostics);
 
     std::size_t n = topo_order.size();
     for(std::size_t idx = 0; idx < n; ++idx) {
@@ -491,7 +496,6 @@ bool Driver::build(const BuildOptions& options) {
 
         step_msg(base_pct, "Type checking " + mod_name + "...");
         
-        Monomorphizer mono(diagnostics);
         mono.run(unit.ast, imported_progs);
         if (diagnostics.has_errors()) return false;
         
@@ -511,7 +515,7 @@ bool Driver::build(const BuildOptions& options) {
         }
     }
 
-    std::unordered_set<string> exported_funcs = {"main"};
+    unordered_set<string> exported_funcs = {"main"};
     for(const auto& [_, unit] : modules) {
         for(const auto& fn : unit.ast.functions) {
             if(fn.is_export_c) {
@@ -554,6 +558,245 @@ bool Driver::build(const BuildOptions& options) {
         step_msg(100, "Done -> " + options.output_path.string());
     }
     return ok;
+}
+bool Driver::check_buffer(
+    const fs::path& file_path,
+    const string& source_text,
+    const vector<fs::path>& search_paths
+) {
+    error_code ec;
+    fs::path canon = fs::weakly_canonical(file_path, ec);
+    if(ec) canon = file_path;
+
+    Lexer lexer(source_text, diagnostics);
+    auto tokens = lexer.tokenize();
+
+    Parser parser(tokens, diagnostics);
+    ast::Program main_prog = parser.parse();
+    if(diagnostics.has_errors()) return false;
+
+    unordered_map<string, ModuleUnit> modules;
+    unordered_set<string> visiting;
+    vector<string> topo_order;
+
+    string main_key = canon.string();
+    visiting.insert(main_key);
+
+    vector<string> deps;
+    for(const auto& ld : main_prog.loads) {
+        fs::path dep_path = resolve_load_path(ld, canon, search_paths);
+        if(!load_module_recursive(dep_path, ld.loc, search_paths, modules, visiting, topo_order)) {
+            return false;
+        }
+        deps.push_back(fs::weakly_canonical(dep_path).string());
+    }
+
+    visiting.erase(main_key);
+    modules.emplace(main_key, ModuleUnit{canon, move(main_prog), move(deps)});
+    topo_order.push_back(main_key);
+
+    Monomorphizer mono(diagnostics);
+    for(std::size_t idx = 0; idx < topo_order.size(); ++idx) {
+        auto& unit = modules.at(topo_order[idx]);
+        vector<const ast::Program*> imported_progs;
+        imported_progs.reserve(idx);
+        for(std::size_t dep_i = 0; dep_i < idx; ++dep_i) {
+            imported_progs.push_back(&modules.at(topo_order[dep_i]).ast);
+        }
+
+        mono.run(unit.ast, imported_progs);
+        if(diagnostics.has_errors()) return false;
+
+        TypeChecker checker(diagnostics);
+        checker.check(unit.ast, imported_progs);
+        if(diagnostics.has_errors()) return false;
+    }
+    return true;
+}
+
+vector<Driver::CompletionSymbol> Driver::get_completions(
+    const fs::path& file_path,
+    const string& source_text,
+    int line,
+    int character
+) {
+    vector<CompletionSymbol> results;
+    unordered_set<string> seen;
+    auto add_item = [&](string label, string detail, int kind, string insert_text = "") {
+        if(label.empty() || seen.contains(label)) return;
+        seen.insert(label);
+        if(insert_text.empty()) insert_text = label;
+        results.push_back({move(label), move(detail), move(insert_text), kind});
+    };
+
+    vector<string> lines;
+    {
+        std::istringstream ss(source_text);
+        string l;
+        while(std::getline(ss, l)) {
+            if(!l.empty() && l.back() == '\r') l.pop_back();
+            lines.push_back(move(l));
+        }
+    }
+
+    string prefix_line;
+    if(line >= 0 && static_cast<std::size_t>(line) < lines.size()) {
+        std::size_t col = std::min(static_cast<std::size_t>(std::max(0, character)), lines[line].size());
+        prefix_line = lines[line].substr(0, col);
+    }
+
+    std::size_t end = prefix_line.size();
+    while(end > 0 && (std::isalnum(static_cast<unsigned char>(prefix_line[end - 1])) || prefix_line[end - 1] == '_')) {
+        --end;
+    }
+
+    bool after_dot = (end > 0 && prefix_line[end - 1] == '.');
+    string ns_prefix;
+    if(!after_dot && end >= 2 && prefix_line[end - 1] == ':' && prefix_line[end - 2] == ':') {
+        std::size_t ns_end = end - 2;
+        std::size_t ns_start = ns_end;
+        while(ns_start > 0 && (std::isalnum(static_cast<unsigned char>(prefix_line[ns_start - 1])) ||
+                               prefix_line[ns_start - 1] == '_' || prefix_line[ns_start - 1] == ':')) {
+            --ns_start;
+        }
+        ns_prefix = prefix_line.substr(ns_start, ns_end - ns_start);
+    }
+
+    string clean_source;
+    for(std::size_t i = 0; i < lines.size(); ++i) {
+        if(static_cast<int>(i) == line && (after_dot || !ns_prefix.empty())) {
+            std::size_t cut = after_dot ? (end - 1) : (end - 2 - ns_prefix.size());
+            clean_source += lines[i].substr(0, cut) + "\n";
+        } else {
+            clean_source += lines[i] + "\n";
+        }
+    }
+
+    error_code ec;
+    fs::path canon = fs::weakly_canonical(file_path, ec);
+    if(ec) canon = file_path;
+
+    DiagnosticEngine quiet;
+    quiet.set_max_errors(100);
+
+    Lexer lexer(clean_source, quiet);
+    auto tokens = lexer.tokenize();
+    Parser parser(tokens, quiet);
+    ast::Program main_prog = parser.parse();
+
+    unordered_map<string, ModuleUnit> modules;
+    unordered_set<string> visiting;
+    vector<string> topo_order;
+    visiting.insert(canon.string());
+
+    for(const auto& ld : main_prog.loads) {
+        fs::path dep_path = resolve_load_path(ld, canon, {});
+        load_module_recursive(dep_path, ld.loc, {}, modules, visiting, topo_order);
+    }
+
+    auto is_extend_method = [](const string& full_name) -> bool {
+        auto sep = full_name.rfind("::");
+        if(sep == string::npos) return false;
+        string owner = full_name.substr(0, sep);
+        if(owner.empty()) return false;
+        return std::isupper(static_cast<unsigned char>(owner[0])) ||
+               owner.starts_with("[") ||
+               owner == "int" || owner == "float" || owner == "bool" || owner == "char" || owner == "str" ||
+               owner == "i8" || owner == "i16" || owner == "i32" || owner == "i64" ||
+               owner == "u8" || owner == "u16" || owner == "u32" || owner == "u64" ||
+               owner == "f32" || owner == "f64";
+    };
+
+    // 1. Prioritize local variables & parameters first in general scope
+    if(!after_dot && ns_prefix.empty()) {
+        for(const auto& fn : main_prog.functions) {
+            for(const auto& p : fn.params) add_item(p.name, "param " + p.name, 6);
+            for(const auto& stmt : fn.body.stmts) {
+                if(auto* vd = dynamic_cast<const ast::VarDecl*>(stmt.get())) {
+                    add_item(vd->name, "local " + vd->name, 6);
+                }
+            }
+        }
+    }
+
+    auto collect_from_prog = [&](const ast::Program& prog) {
+        if(after_dot) {
+            for(const auto& st : prog.structs) {
+                for(const auto& f : st.fields) {
+                    add_item(f.name, st.name + "." + f.name, 5);
+                }
+            }
+            for(const auto& fn : prog.functions) {
+                if(is_extend_method(fn.name)) {
+                    auto sep = fn.name.rfind("::");
+                    add_item(fn.name.substr(sep + 2), fn.name + "(...)", 2);
+                }
+            }
+            return;
+        }
+
+        if(!ns_prefix.empty()) {
+            string pfx = ns_prefix + "::";
+            for(const auto& fn : prog.functions) {
+                if(fn.name.starts_with(pfx)) {
+                    string rem = fn.name.substr(pfx.size());
+                    if(rem.find("::") == string::npos) add_item(rem, "func " + fn.name, 3);
+                }
+            }
+            for(const auto& st : prog.structs) {
+                if(st.name.starts_with(pfx)) {
+                    string rem = st.name.substr(pfx.size());
+                    if(rem.find("::") == string::npos) add_item(rem, "struct " + st.name, 22);
+                }
+            }
+            for(const auto& en : prog.enums) {
+                if(en.name == ns_prefix) {
+                    for(const auto& v : en.variants) {
+                        add_item(v.name, en.name + "::" + v.name, 20);
+                    }
+                } else if(en.name.starts_with(pfx)) {
+                    string rem = en.name.substr(pfx.size());
+                    if(rem.find("::") == string::npos) add_item(rem, "enum " + en.name, 13);
+                }
+            }
+            for(const auto& g : prog.globals) {
+                if(g.name.starts_with(pfx)) {
+                    string rem = g.name.substr(pfx.size());
+                    if(rem.find("::") == string::npos) add_item(rem, g.name, 6);
+                }
+            }
+            return;
+        }
+
+        // General scope (also expose symbols brought in by `use`)
+        auto try_add_used = [&](const string& full_name, const string& detail, int kind) {
+            add_item(full_name, detail, kind);
+            for(const auto& u : main_prog.uses) {
+                if(u.path == full_name) {
+                    auto sep = full_name.rfind("::");
+                    if(sep != string::npos) add_item(full_name.substr(sep + 2), detail, kind);
+                } else if(full_name.starts_with(u.path + "::")) {
+                    string rem = full_name.substr(u.path.size() + 2);
+                    if(rem.find("::") == string::npos) add_item(rem, detail, kind);
+                }
+            }
+        };
+
+        for(const auto& fn : prog.functions) {
+            if(fn.is_extern || is_extend_method(fn.name)) continue;
+            try_add_used(fn.name, "func " + fn.name, 3);
+        }
+        for(const auto& st : prog.structs) try_add_used(st.name, "struct " + st.name, 22);
+        for(const auto& en : prog.enums)   try_add_used(en.name, "enum " + en.name, 13);
+        for(const auto& g : prog.globals)  try_add_used(g.name, "global " + g.name, 6);
+    };
+
+    collect_from_prog(main_prog);
+    for(const auto& [_, unit] : modules) {
+        collect_from_prog(unit.ast);
+    }
+
+    return results;
 }
 
 }

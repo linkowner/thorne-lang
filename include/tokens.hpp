@@ -19,7 +19,8 @@ namespace lang {
 
 enum class TokenType {
     // Utils
-    Load, Extend,
+    Load, Use, 
+    Extend,
     Extern, Export,
      
     // Keywords
@@ -44,7 +45,7 @@ enum class TokenType {
 
     // Type Literals
     IntLiteral, FloatLiteral,
-    StrLiteral, CharLiteral,
+    StrLiteral, FStrStart, FStrEnd, CharLiteral,
     True, False, Null,
 
     // Math signs
@@ -84,6 +85,7 @@ enum class TokenType {
 struct SourceLocation {
     std::size_t offset;
     std::size_t line;
+    std::size_t column;
 };
 
 struct Token {

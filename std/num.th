@@ -1,24 +1,60 @@
+extend i8 {
+    const func to_str() str {
+        return (str)self;
+    }
+}
+
+extend i16 {
+    const func to_str() str {
+        return (str)self;
+    }
+}
+
+extend i32 {
+    const func to_str() str { return (str)self; }
+    const func abs() i32 { if self < 0 { return -self; } return self; }
+    const func min(i32 other) i32 { if self < other { return self; } return other; }
+    const func max(i32 other) i32 { if self > other { return self; } return other; }
+    const func clamp(i32 lo, i32 hi) i32 {
+        if self < lo { return lo; }
+        if self > hi { return hi; }
+        return self;
+    }
+}
+
 extend int {
-    func to_str() str {
+    const func to_str() str {
         return (str)self;
     }
 
-    func abs() int {
+    const func abs() int {
         if self < 0 { return -self; }
         return self;
     }
 
-    func min(int other) int {
+    const func min(int other) int {
         if self < other { return self; }
         return other;
     }
 
-    func max(int other) int {
+    const func max(int other) int {
         if self > other { return self; }
         return other;
     }
 
-    func clamp(int lo, int hi) int {
+    const func clamp(int lo, int hi) int {
+        if self < lo { return lo; }
+        if self > hi { return hi; }
+        return self;
+    }
+}
+
+extend f32 {
+    const func to_str() str { return (str)self; }
+    const func abs() f32 { if self < 0.0 { return -self; } return self; }
+    const func min(f32 other) f32 { if self < other { return self; } return other; }
+    const func max(f32 other) f32 { if self > other { return self; } return other; }
+    const func clamp(f32 lo, f32 hi) f32 {
         if self < lo { return lo; }
         if self > hi { return hi; }
         return self;
@@ -26,26 +62,26 @@ extend int {
 }
 
 extend float {
-    func to_str() str {
+    const func to_str() str {
         return (str)self;
     }
 
-    func abs() float {
+    const func abs() float {
         if self < 0.0 { return -self; }
         return self;
     }
 
-    func min(float other) float {
+    const func min(float other) float {
         if self < other { return self; }
         return other;
     }
 
-    func max(float other) float {
+    const func max(float other) float {
         if self > other { return self; }
         return other;
     }
 
-    func clamp(float lo, float hi) float {
+    const func clamp(float lo, float hi) float {
         if self < lo { return lo; }
         if self > hi { return hi; }
         return self;
@@ -53,25 +89,7 @@ extend float {
 }
 
 extend bool {
-    func to_str() str {
+    const func to_str() str {
         return (str)self;
-    }
-}
-
-extend char {
-    func to_str() str {
-        return (str)self;
-    }
-
-    func is_digit() bool {
-        return self >= '0' && self <= '9';
-    }
-
-    func is_alpha() bool {
-        return (self >= 'a' && self <= 'z') || (self >= 'A' && self <= 'Z') || self == '_';
-    }
-
-    func is_space() bool {
-        return self == ' ' || self == '\t' || self == '\n' || self == '\r';
     }
 }

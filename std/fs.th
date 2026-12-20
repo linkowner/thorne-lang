@@ -1,0 +1,154 @@
+load mem;
+load methods;
+
+extern "C" func fopen(str path, str mode) *void;
+extern "C" func fclose(*void stream) int;
+extern "C" func fread(*void ptr, int size, int count, *void stream) int;
+extern "C" func fwrite(*void ptr, int size, int count, *void stream) int;
+extern "C" func fseek(*void stream, int offset, int origin) int;
+extern "C" func ftell(*void stream) int;
+extern "C" func fflush(*void stream) int;
+extern "C" func remove(str path) int;
+extern "C" func rename(str old_path, str new_path) int;
+
+namespace fs {
+    enum SeekOrigin {
+        Set = 0,
+        Cur = 1,
+        End = 2
+    }
+
+    struct File {
+        *void handle;
+        bool is_open;
+    }
+
+    func seek_code(SeekOrigin origin) int {
+        switch origin {
+            case SeekOrigin::Set { return 0; }
+            case SeekOrigin::Cur { return 1; }
+            case SeekOrigin::End { return 2; }
+            default { return 0; }
+        }
+    }
+
+    func open(str path, str mode) File {
+        let *void h = fopen(path, mode);
+        return File { handle: h, is_open: h != null };
+    }
+
+    extend File {
+        const func valid() bool {
+            return self.is_open && self.handle != null;
+        }
+
+        func close() {
+            if self.valid() {
+                fclose(self.handle);
+                self.handle = null;
+                self.is_open = false;
+            }
+        }
+
+        func seek(int offset, SeekOrigin origin = SeekOrigin::Set) bool {
+            if !self.valid() { return false; }
+            return fseek(self.handle, offset, seek_code(origin)) == 0;
+        }
+
+        const func tell() int {
+            if !self.valid() { return -1; }
+            return ftell(self.handle);
+        }
+
+        func flush() bool {
+            if !self.valid() { return false; }
+            return fflush(self.handle) == 0;
+        }
+
+        func read_bytes(*void dst, int byte_count) int {
+            if !self.valid() || byte_count <= 0 { return 0; }
+            return fread(dst, 1, byte_count, self.handle);
+        }
+
+        func write_bytes(*void src, int byte_count) int {
+            if !self.valid() || byte_count <= 0 { return 0; }
+            return fwrite(src, 1, byte_count, self.handle);
+        }
+
+        func write_str(str text) int {
+            if !self.valid() { return 0; }
+            let int n = text.len();
+            if n <= 0 { return 0; }
+            return fwrite((*void)text, 1, n, self.handle);
+        }
+
+        func read_all() str {
+            if !self.valid() { return ""; }
+            let int cur = self.tell();
+            fseek(self.handle, 0, seek_code(SeekOrigin::End));
+            let int end_pos = ftell(self.handle);
+            let int remaining = end_pos - cur;
+            fseek(self.handle, cur, seek_code(SeekOrigin::Set));
+
+            if remaining <= 0 {
+                return "";
+            }
+            let *i8 buf = (*i8)mem::alloc(remaining + 1);
+            let int read_n = fread((*void)buf, 1, remaining, self.handle);
+            if read_n < 0 { read_n = 0; }
+            buf[read_n] = (i8)0;
+            return (str)buf;
+        }
+    }
+
+    // --- One-Shot Filesystem Helpers ---
+    func exists(str path) bool {
+        let File f = open(path, "rb");
+        if !f.valid() { return false; }
+        f.close();
+        return true;
+    }
+
+    func size(str path) int {
+        let File f = open(path, "rb");
+        if !f.valid() { return -1; }
+        f.seek(0, SeekOrigin::End);
+        let int sz = f.tell();
+        f.close();
+        return sz;
+    }
+
+    func read_text(str path) str {
+        let File f = open(path, "rb");
+        if !f.valid() { return ""; }
+        let str content = f.read_all();
+        f.close();
+        return content;
+    }
+
+    func write_text(str path, str content) bool {
+        let File f = open(path, "wb");
+        if !f.valid() { return false; }
+        let int n = content.len();
+        let int written = f.write_str(content);
+        f.close();
+        return written == n;
+    }
+
+    func append_text(str path, str content) bool {
+        let File f = open(path, "ab");
+        if !f.valid() { return false; }
+        let int n = content.len();
+        let int written = f.write_str(content);
+        f.close();
+        return written == n;
+    }
+
+    func remove_file(str path) bool {
+        return remove(path) == 0;
+    }
+
+    func rename_file(str old_path, str new_path) bool {
+        return rename(old_path, new_path) == 0;
+    }
+}

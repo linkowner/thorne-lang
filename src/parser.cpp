@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "lexer.hpp"
 #include "parser.hpp"
 #include "config.hpp"
 
@@ -302,6 +303,38 @@ unique_ptr<ast::Expr> Parser::parse_primary() {
     if(match(TokenType::CharLiteral))  return make_node<ast::LiteralExpr>(loc, unescape_char(previous().name));
     if(match(TokenType::StrLiteral))   return make_node<ast::LiteralExpr>(loc, unescape_string(previous().name));
 
+    if(match(TokenType::FStrStart)) {
+        vector<unique_ptr<ast::Expr>> parts;
+
+        while(!check(TokenType::FStrEnd) && !is_at_end()) {
+            SourceLocation part_loc = peek().location;
+            if(match(TokenType::StrLiteral)) {
+                parts.push_back(make_node<ast::LiteralExpr>(part_loc, unescape_string(previous().name)));
+            } else if(match(TokenType::LBrace)) {
+                auto expr_node = parse_expr();
+                consume(TokenType::RBrace, "Expected '}' after expression in format string");
+                if(expr_node) {
+                    auto member = make_node<ast::MemberExpr>(part_loc, move(expr_node), "to_str");
+                    vector<unique_ptr<ast::Expr>> empty_args;
+                    parts.push_back(make_node<ast::CallExpr>(part_loc, move(member), move(empty_args)));
+                }
+            } else {
+                diagnostics.report(Stage::Parser, part_loc, "Unexpected token inside format string");
+                next();
+            }
+        }
+        consume(TokenType::FStrEnd, "Expected closing '\"' for format string");
+
+        if(parts.empty()) {
+            return make_node<ast::LiteralExpr>(loc, string(""));
+        }
+        unique_ptr<ast::Expr> result = move(parts[0]);
+        for(std::size_t i = 1; i < parts.size(); ++i) {
+            result = make_node<ast::BinaryExpr>(loc, TokenType::Plus, move(result), move(parts[i]));
+        }
+        return result;
+    }
+
     if(match(TokenType::LParen)) {
         auto expr = parse_expr();
         consume(TokenType::RParen, "Expected ')' after expression");
@@ -385,6 +418,7 @@ unique_ptr<ast::Stmt> Parser::parse_stmt() {
     if(match(TokenType::Let, TokenType::Const)) {
         return make_unique<ast::VarDecl>(parse_var_decl(previous().type == TokenType::Const));
     }
+    if(match(TokenType::Use))                      return make_unique<ast::UseDecl>(parse_use_decl());
     if(match(TokenType::Func))                     return make_unique<ast::FuncDecl>(parse_func_decl());
     if(match(TokenType::Return))                   return parse_return();
     if(match(TokenType::If))                       return parse_if();
@@ -549,6 +583,8 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
     while (!check(TokenType::RBrace) && !is_at_end()) {
         if(match(TokenType::Namespace)) {
             parse_namespace_decl(program, full_prefix);
+        } else if(match(TokenType::Use)) { 
+            program.uses.push_back(parse_use_decl(full_prefix));
         } else if(match(TokenType::Struct)) {
             auto s = parse_struct_decl();
             s.name = full_prefix + "::" + s.name;
@@ -561,6 +597,10 @@ void Parser::parse_namespace_decl(ast::Program& program, const string& prefix) {
             auto fn = parse_func_decl();
             fn.name = full_prefix + "::" + fn.name;
             program.functions.push_back(move(fn));
+        } else if(match(TokenType::Enum)) {
+            auto ed = parse_enum_decl();
+            ed.name = full_prefix + "::" + ed.name;
+            program.enums.push_back(move(ed));
         } else if(match(TokenType::Let, TokenType::Const)) {
             auto g = parse_var_decl(previous().type == TokenType::Const);
             g.name = full_prefix + "::" + g.name;
@@ -602,9 +642,12 @@ void Parser::parse_extend_decl(ast::Program& program, const std::string& ns_pref
 
     consume(TokenType::LBrace, "Expected '{' after extend target type");
     while (!check(TokenType::RBrace) && !is_at_end()) {
+        bool is_const = match(TokenType::Const);
         consume(TokenType::Func, "Expected 'func' method declaration inside 'extend' block");
         ast::FuncDecl fn = parse_func_decl();
-        ast::Param self_param("self", self_type, nullptr, false);
+        fn.is_const = is_const;
+
+        ast::Param self_param("self", self_type, nullptr, is_const);
         self_param.loc = fn.loc;
         fn.params.insert(fn.params.begin(), std::move(self_param));
         fn.name = prefix + fn.name;
@@ -648,6 +691,14 @@ ast::LoadDecl Parser::parse_load_decl() {
     return err_decl;
 }
 
+ast::UseDecl Parser::parse_use_decl(const string& scope_ns) {
+    SourceLocation loc = previous().location;
+    string path = parse_qualified_name();
+    consume(TokenType::Semicolon, "Expected ';' after 'use' path");
+    ast::UseDecl decl(move(path), scope_ns);
+    decl.loc = loc;
+    return decl;
+}
 
 ast::VarDecl Parser::parse_var_decl(bool is_const) {
     SourceLocation loc = previous().location;
@@ -822,6 +873,8 @@ ast::Program Parser::parse() {
             parse_namespace_decl(program, "");
         } else if(match(TokenType::Load)) {
             program.loads.push_back(parse_load_decl());
+        } else if(match(TokenType::Use)) { 
+            program.uses.push_back(parse_use_decl());
         } else if(match(TokenType::Struct)) {
             program.structs.push_back(parse_struct_decl());
         } else if(match(TokenType::Func)) {

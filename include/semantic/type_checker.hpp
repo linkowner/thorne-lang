@@ -17,7 +17,11 @@ private:
     DiagnosticEngine& diagnostics;
     SymbolTable symbols;
 
+    std::string current_namespace;
+    std::vector<std::vector<ast::UseDecl>> use_scopes;
+
     ast::Type current_return_type = nullptr;
+    
     std::size_t loop_depth = 0;
 
     void error(SourceLocation loc, std::string message) const;

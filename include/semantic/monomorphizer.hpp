@@ -2,6 +2,7 @@
 #define MONOMORPHIZER_HPP
 
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -23,6 +24,12 @@ private:
 
     std::unordered_set<std::string> instantiated_structs;
     std::unordered_set<std::string> instantiated_funcs;
+    std::unordered_map<std::string, std::pair<std::string, std::vector<ast::Type>>> struct_instantiations;
+    std::unordered_map<std::string, ast::Type> func_return_types;
+
+    std::vector<ast::UseDecl> active_uses;
+    std::string current_namespace;
+    std::unordered_set<std::string> known_enums;
 
     std::vector<ast::StructDecl> generated_structs;
     std::vector<ast::FuncDecl> generated_funcs;

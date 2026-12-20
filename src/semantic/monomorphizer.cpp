@@ -21,6 +21,11 @@ namespace lang {
 
 namespace {
 
+string namespace_of(const string& full_name) {
+    auto pos = full_name.rfind("::");
+    return (pos == string::npos) ? "" : full_name.substr(0, pos);
+}
+
 string sanitize_mangle_part(const ast::Type& t) {
     string raw = ast::type_key(t);
     string out;
@@ -301,6 +306,8 @@ string Monomorphizer::instantiate_struct(const string& base_name, const vector<a
         return mangled;
     }
     instantiated_structs.insert(mangled);
+    struct_instantiations[mangled] = {base_name, type_args};
+
     TypeSubst tsub;
     for(size_t i = 0; i < tmpl->type_params.size(); ++i) {
         tsub[tmpl->type_params[i]] = type_args[i];
@@ -317,35 +324,6 @@ string Monomorphizer::instantiate_struct(const string& base_name, const vector<a
     ast::StructDecl concrete(mangled, move(fields));
     concrete.loc = tmpl->loc;
     generated_structs.push_back(move(concrete));
-
-    string method_prefix = base_name + "::";
-    for(const ast::FuncDecl* fn : extend_templates) {
-        if(!fn->name.starts_with(method_prefix)) continue;
-        if(fn->type_params.size() != type_args.size()) continue;
-        string suffix = fn->name.substr(method_prefix.size());
-        string concrete_method_name = mangled + "::" + suffix;
-        if(instantiated_funcs.contains(concrete_method_name)) continue;
-        instantiated_funcs.insert(concrete_method_name);
-
-        vector<ast::Param> params;
-        params.reserve(fn->params.size());
-        for(const auto& p : fn->params) {
-            ast::Type pt = subst_type(p.type, tsub, csub);
-            rewrite_type(pt, p.loc);
-            auto def_init = p.init ? clone_expr(*p.init, tsub, csub) : nullptr;
-            if(def_init) rewrite_expr(*def_init);
-            ast::Param cp(p.name, pt, move(def_init), p.is_const);
-            cp.loc = p.loc;
-            params.push_back(move(cp));
-        }
-        ast::Type ret = subst_type(fn->return_type, tsub, csub);
-        rewrite_type(ret, fn->loc);
-        ast::BlockStmt body = clone_block(fn->body, tsub, csub);
-        rewrite_block(body);
-        ast::FuncDecl cfn(concrete_method_name, move(params), ret, move(body));
-        cfn.loc = fn->loc;
-        generated_funcs.push_back(move(cfn));
-    }
     return mangled;
 }
 
@@ -385,73 +363,128 @@ string Monomorphizer::instantiate_func(const string& base_name, const vector<ast
     }
     ast::Type ret = subst_type(tmpl->return_type, tsub, csub);
     rewrite_type(ret, tmpl->loc);
+    func_return_types[mangled] = ret;
+
+    auto saved_vars = var_types;
+    for(const auto& p : params) {
+        if(p.type) var_types[p.name] = p.type;
+    }
     ast::BlockStmt body = clone_block(tmpl->body, tsub, csub);
     rewrite_block(body);
+    var_types = move(saved_vars);
+
     ast::FuncDecl cfn(mangled, move(params), ret, move(body));
     cfn.loc = tmpl->loc;
+    cfn.is_const = tmpl->is_const;
     generated_funcs.push_back(move(cfn));
     return mangled;
 }
 
-void Monomorphizer::ensure_method_on_type(const ast::Type& receiver_t, const std::string& method_name, SourceLocation loc) {
-    if(!receiver_t || receiver_t->kind != ast::TypeKind::Array) return;
-    std::string arr_key = ast::type_key(receiver_t);
-    std::string concrete_name = arr_key + "::" + method_name;
-    if(instantiated_funcs.contains(concrete_name)) return;
+void Monomorphizer::ensure_method_on_type(const ast::Type& receiver_t, const string& method_name, SourceLocation loc) {
+    if(!receiver_t) return;
 
-    for(const ast::FuncDecl* fn : extend_templates) {
-        if(fn->params.empty()) continue;
-        auto sep = fn->name.rfind("::");
-        if(sep == std::string::npos || fn->name.substr(sep + 2) != method_name) continue;
-
-        ast::Type self_t = fn->params[0].type;
-        if(!self_t || self_t->kind != ast::TypeKind::Ref || !self_t->inner ||
-            self_t->inner->kind != ast::TypeKind::Array) {
-            continue;
-        }
-        ast::Type pat_arr = self_t->inner;
-
-        TypeSubst tsub;
-        ConstSubst csub;
-        if(pat_arr->inner && pat_arr->inner->kind == ast::TypeKind::Custom && pat_arr->inner->type_args.empty()) {
-            if(std::find(fn->type_params.begin(), fn->type_params.end(), pat_arr->inner->name) != fn->type_params.end()) {
-                tsub[pat_arr->inner->name] = receiver_t->inner;
-            } else if(!ast::same_type(pat_arr->inner, receiver_t->inner)) {
-                continue;
-            }
-        } else if(!ast::same_type(pat_arr->inner, receiver_t->inner)) {
-            continue;
-        }
-
-        if(!pat_arr->array_size_param.empty()) {
-            csub[pat_arr->array_size_param] = static_cast<int64_t>(receiver_t->array_size);
-        } else if(pat_arr->array_size != receiver_t->array_size) {
-            continue;
-        }
-
+    auto instantiate_matched = [&](const ast::FuncDecl* fn, const string& concrete_name,
+                                   const TypeSubst& tsub, const ConstSubst& csub) {
         instantiated_funcs.insert(concrete_name);
 
-        std::vector<ast::Param> params;
+        string saved_ns = current_namespace;
+        current_namespace = namespace_of(fn->name);
+
+        vector<ast::Param> params;
         params.reserve(fn->params.size());
         for(const auto& p : fn->params) {
             ast::Type pt = subst_type(p.type, tsub, csub);
             rewrite_type(pt, p.loc);
             auto def_init = p.init ? clone_expr(*p.init, tsub, csub) : nullptr;
             if(def_init) rewrite_expr(*def_init);
-            ast::Param cp(p.name, pt, std::move(def_init), p.is_const);
+            ast::Param cp(p.name, pt, move(def_init), p.is_const);
             cp.loc = p.loc;
-            params.push_back(std::move(cp));
+            params.push_back(move(cp));
         }
 
         ast::Type ret = subst_type(fn->return_type, tsub, csub);
         rewrite_type(ret, fn->loc);
+        func_return_types[concrete_name] = ret;
+
+        auto saved_vars = var_types;
+        for(const auto& p : params) {
+            if(p.type) var_types[p.name] = p.type;
+        }
         ast::BlockStmt body = clone_block(fn->body, tsub, csub);
         rewrite_block(body);
+        var_types = move(saved_vars);
 
-        ast::FuncDecl cfn(concrete_name, std::move(params), ret, std::move(body));
+        current_namespace = move(saved_ns);
+
+        ast::FuncDecl cfn(concrete_name, move(params), ret, move(body));
         cfn.loc = fn->loc;
-        generated_funcs.push_back(std::move(cfn));
+        cfn.is_const = fn->is_const;
+        generated_funcs.push_back(move(cfn));
+    };
+
+    // Fixed array `[T; N]`
+    if(receiver_t->kind == ast::TypeKind::Array) {
+        string arr_key = ast::type_key(receiver_t);
+        string concrete_name = arr_key + "::" + method_name;
+        if(instantiated_funcs.contains(concrete_name)) return;
+
+        for(const ast::FuncDecl* fn : extend_templates) {
+            if(fn->params.empty()) continue;
+            auto sep = fn->name.rfind("::");
+            if(sep == string::npos || fn->name.substr(sep + 2) != method_name) continue;
+
+            ast::Type self_t = fn->params[0].type;
+            if(!self_t || self_t->kind != ast::TypeKind::Ref || !self_t->inner ||
+                self_t->inner->kind != ast::TypeKind::Array) {
+                continue;
+            }
+            ast::Type pat_arr = self_t->inner;
+
+            TypeSubst tsub;
+            ConstSubst csub;
+            if(pat_arr->inner && pat_arr->inner->kind == ast::TypeKind::Custom && pat_arr->inner->type_args.empty()) {
+                if(find(fn->type_params.begin(), fn->type_params.end(), pat_arr->inner->name) != fn->type_params.end()) {
+                    tsub[pat_arr->inner->name] = receiver_t->inner;
+                } else if(!ast::same_type(pat_arr->inner, receiver_t->inner)) {
+                    continue;
+                }
+            } else if(!ast::same_type(pat_arr->inner, receiver_t->inner)) {
+                continue;
+            }
+
+            if(!pat_arr->array_size_param.empty()) {
+                csub[pat_arr->array_size_param] = static_cast<int64_t>(receiver_t->array_size);
+            } else if(pat_arr->array_size != receiver_t->array_size) {
+                continue;
+            }
+
+            instantiate_matched(fn, concrete_name, tsub, csub);
+            return;
+        }
         return;
+    }
+
+    // Monomorphized generic struct
+    if(receiver_t->kind == ast::TypeKind::Custom) {
+        auto sit = struct_instantiations.find(receiver_t->name);
+        if(sit == struct_instantiations.end()) return;
+        const string& base_name = sit->second.first;
+        const vector<ast::Type>& type_args = sit->second.second;
+
+        string concrete_name = receiver_t->name + "::" + method_name;
+        if(instantiated_funcs.contains(concrete_name)) return;
+
+        string template_method = base_name + "::" + method_name;
+        for(const ast::FuncDecl* fn : extend_templates) {
+            if(fn->name != template_method || fn->type_params.size() != type_args.size()) continue;
+            TypeSubst tsub;
+            ConstSubst csub;
+            for(size_t i = 0; i < fn->type_params.size(); ++i) {
+                tsub[fn->type_params[i]] = type_args[i];
+            }
+            instantiate_matched(fn, concrete_name, tsub, csub);
+            return;
+        }
     }
 }
 
@@ -493,6 +526,15 @@ ast::Type Monomorphizer::guess_expr_type(const ast::Expr& expr) {
             return inner->inner;
         }
         return inner;
+    }
+    if(auto* bin = dynamic_cast<const ast::BinaryExpr*>(&expr)) {
+        ast::Type lt = guess_expr_type(*bin->left);
+        ast::Type rt = guess_expr_type(*bin->right);
+        if(bin->op == TokenType::Plus) {
+            if(lt && lt->kind == ast::TypeKind::Str) return lt;
+            if(rt && rt->kind == ast::TypeKind::Str) return rt;
+        }
+        return lt ? lt : rt;
     }
     if(auto* st = dynamic_cast<const ast::StructInitExpr*>(&expr)) {
         return ast::make_custom(st->struct_name);
@@ -545,11 +587,61 @@ void Monomorphizer::rewrite_type(ast::Type& t, SourceLocation loc) {
         ast::Type ret = t->inner;
         rewrite_type(ret, loc);
         t = ast::make_func(move(params), ret);
-    } else if(t->kind == ast::TypeKind::Custom && !t->type_args.empty()) {
-        vector<ast::Type> args = t->type_args;
-        for(auto& a : args) rewrite_type(a, loc);
-        string mangled = instantiate_struct(t->name, args, loc);
-        t = ast::make_custom(move(mangled));
+        } else if(t->kind == ast::TypeKind::Custom) {
+        auto resolve_template = [&](const std::string& raw) -> std::string {
+            if(struct_templates.contains(raw)) return raw;
+            if(!current_namespace.empty()) {
+                std::string ns = current_namespace;
+                while(true) {
+                    std::string cand = ns + "::" + raw;
+                    if(struct_templates.contains(cand)) return cand;
+                    auto sep = ns.rfind("::");
+                    if(sep == std::string::npos) break;
+                    ns = ns.substr(0, sep);
+                }
+            }
+            for(auto uit = active_uses.rbegin(); uit != active_uses.rend(); ++uit) {
+                if(uit->path.ends_with("::" + raw) && struct_templates.contains(uit->path)) return uit->path;
+                std::string cand = uit->path + "::" + raw;
+                if(struct_templates.contains(cand)) return cand;
+            }
+            return raw;
+        };
+
+        auto resolve_concrete = [&](const std::string& raw) -> std::string {
+            if(struct_fields.contains(raw) || known_enums.contains(raw)) return raw;
+            if(!current_namespace.empty()) {
+                std::string ns = current_namespace;
+                while(true) {
+                    std::string cand = ns + "::" + raw;
+                    if(struct_fields.contains(cand) || known_enums.contains(cand)) return cand;
+                    auto sep = ns.rfind("::");
+                    if(sep == std::string::npos) break;
+                    ns = ns.substr(0, sep);
+                }
+            }
+            for(auto uit = active_uses.rbegin(); uit != active_uses.rend(); ++uit) {
+                if(uit->path.ends_with("::" + raw) && (struct_fields.contains(uit->path) || known_enums.contains(uit->path))) {
+                    return uit->path;
+                }
+                std::string cand = uit->path + "::" + raw;
+                if(struct_fields.contains(cand) || known_enums.contains(cand)) return cand;
+            }
+            return raw;
+        };
+
+        if(!t->type_args.empty()) {
+            vector<ast::Type> args = t->type_args;
+            for(auto& a : args) rewrite_type(a, loc);
+            string target_name = resolve_template(t->name);
+            string mangled = instantiate_struct(target_name, args, loc);
+            t = ast::make_custom(move(mangled));
+        } else {
+            string resolved = resolve_concrete(t->name);
+            if(resolved != t->name) {
+                t = ast::make_custom(move(resolved));
+            }
+        }
     }
 }
 
@@ -591,14 +683,23 @@ void Monomorphizer::rewrite_expr(ast::Expr& expr) {
             }
         } else if(auto* cv = dynamic_cast<ast::VarExpr*>(call->callee.get())) {
             auto fit = func_templates.find(cv->name);
+            if(fit == func_templates.end() && !current_namespace.empty()) {
+                fit = func_templates.find(current_namespace + "::" + cv->name);
+            }
+            if(fit == func_templates.end()) {
+                for(const auto& u : active_uses) {
+                    fit = func_templates.find(u.path + "::" + cv->name);
+                    if(fit != func_templates.end()) break;
+                }
+            }
             if(fit != func_templates.end()) {
                 const ast::FuncDecl* tmpl = fit->second;
-                std::vector<ast::Type> resolved_args = call->type_args;
+                vector<ast::Type> resolved_args = call->type_args;
                 for(auto& a : resolved_args) rewrite_type(a, call->loc);
                 if(resolved_args.empty()) {
                     TypeSubst inferred;
-                    std::size_t count = std::min(tmpl->params.size(), call->args.size());
-                    for(std::size_t i = 0; i < count; ++i) {
+                    size_t count = min(tmpl->params.size(), call->args.size());
+                    for(size_t i = 0; i < count; ++i) {
                         ast::Type arg_t = guess_expr_type(*call->args[i]);
                         if(arg_t) {
                             infer_type_args(tmpl->params[i].type, arg_t, inferred);
@@ -611,7 +712,7 @@ void Monomorphizer::rewrite_expr(ast::Expr& expr) {
                     }
                 }
                 if(resolved_args.size() == tmpl->type_params.size()) {
-                    cv->name = instantiate_func(cv->name, resolved_args, call->loc);
+                    cv->name = instantiate_func(fit->first, resolved_args, call->loc);
                     call->type_args.clear();
                 } else {
                     diagnostics.report(Stage::Semantic, call->loc,
@@ -635,6 +736,8 @@ void Monomorphizer::rewrite_stmt(ast::Stmt& stmt) {
         if(vd->type) {
             var_types[vd->name] = vd->type;
         }
+    } else if(auto* ud = dynamic_cast<ast::UseDecl*>(&stmt)) {
+        active_uses.push_back(*ud);
     } else if(auto* blk = dynamic_cast<ast::BlockStmt*>(&stmt)) {
         rewrite_block(*blk);
     } else if(auto* asg = dynamic_cast<ast::AssignStmt*>(&stmt)) {
@@ -669,11 +772,23 @@ void Monomorphizer::rewrite_stmt(ast::Stmt& stmt) {
 }
 
 void Monomorphizer::run(ast::Program& program, const vector<const ast::Program*>& imports) {
-    auto collect_from = [&](const ast::Program& prog) {
+    generated_structs.clear();
+    generated_funcs.clear();
+    var_types.clear();
+
+    active_uses = program.uses;
+
+    auto collect_from = [&](const ast::Program& prog, bool is_import) {
+        for(const auto& ed : prog.enums) {
+            known_enums.insert(ed.name);
+        }
         for(const auto& s : prog.structs) {
             if(!s.type_params.empty()) {
                 struct_templates[s.name] = &s;
             } else {
+                if(is_import) {
+                    instantiated_structs.insert(s.name);
+                }
                 for(const auto& f : s.fields) {
                     struct_fields[s.name][f.name] = f.type;
                 }
@@ -682,31 +797,41 @@ void Monomorphizer::run(ast::Program& program, const vector<const ast::Program*>
         for(const auto& fn : prog.functions) {
             if(!fn.type_params.empty()) {
                 func_templates[fn.name] = &fn;
-                if(fn.name.find("::") != std::string::npos) {
+                if(fn.name.find("::") != string::npos) {
                     extend_templates.push_back(&fn);
+                }
+            } else {
+                func_return_types[fn.name] = fn.return_type;
+                if(is_import) {
+                    instantiated_funcs.insert(fn.name);
                 }
             }
         }
     };
-    for(const auto* imp : imports) collect_from(*imp);
-    collect_from(program);
+    for(const auto* imp : imports) collect_from(*imp, true);
+    collect_from(program, false);
 
     for(auto& s : program.structs) {
         if(!s.type_params.empty()) continue;
+        current_namespace = namespace_of(s.name);
         for(auto& f : s.fields) {
             rewrite_type(f.type, f.loc);
             struct_fields[s.name][f.name] = f.type;
         }
     }
+    current_namespace.clear();
 
     for(auto& g : program.globals) {
+        current_namespace = namespace_of(g.name);
         rewrite_type(g.type, g.loc);
         if(g.init) rewrite_expr(*g.init);
         if(g.type) var_types[g.name] = g.type;
     }
+    current_namespace.clear();
 
     for(auto& fn : program.functions) {
         if(!fn.type_params.empty()) continue;
+        current_namespace = namespace_of(fn.name);
         for(auto& p : fn.params) {
             rewrite_type(p.type, p.loc);
             if(p.init) rewrite_expr(*p.init);
@@ -715,6 +840,7 @@ void Monomorphizer::run(ast::Program& program, const vector<const ast::Program*>
         rewrite_type(fn.return_type, fn.loc);
         rewrite_block(fn.body);
     }
+    current_namespace.clear();
 
     for(auto& gs : generated_structs) {
         program.structs.push_back(move(gs));

@@ -1,0 +1,21 @@
+extern "C" func clock() i32;
+extern "C" func Sleep(i32 ms);
+
+namespace time {
+    // Elapsed seconds since process start
+    func now() float {
+        return (float)clock() / 1000.0;
+    }
+
+    // Elapsed milliseconds since process start
+    func now_ms() int {
+        return (int)clock();
+    }
+
+    // Sleep for milliseconds
+    func sleep_ms(int ms) {
+        if ms > 0 {
+            Sleep((i32)ms);
+        }
+    }
+}

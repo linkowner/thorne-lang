@@ -4,19 +4,19 @@ load mem;
 
 // Arrays
 extend<T> [T; N] {
-    func len() int {
+    const func len() int {
         return N;
     }
 
-    func first() T {
+    const func first() T {
         return self[0];
     }
 
-    func last() T {
+    const func last() T {
         return self[N - 1];
     }
 
-    func contains(T target) bool {
+    const func contains(T target) bool {
         for i in 0..N {
             if self[i] == target {
                 return true;
@@ -25,7 +25,7 @@ extend<T> [T; N] {
         return false;
     }
 
-    func index_of(T target) int {
+    const func index_of(T target) int {
         for i in 0..N {
             if self[i] == target {
                 return i;
@@ -52,7 +52,7 @@ extend<T> [T; N] {
         }
     }
 
-    func sum() T {
+    const func sum() T {
         let T total = (T)0;
         for i in 0..N {
             total += self[i];
@@ -60,7 +60,7 @@ extend<T> [T; N] {
         return total;
     }
 
-    func min() T {
+    const func min() T {
         let T m = self[0];
         for i in 1..N {
             if self[i] < m {
@@ -70,7 +70,7 @@ extend<T> [T; N] {
         return m;
     }
 
-    func max() T {
+    const func max() T {
         let T m = self[0];
         for i in 1..N {
             if self[i] > m {

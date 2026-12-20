@@ -1,0 +1,141 @@
+load methods;
+
+extern "C" func sin(float x) float;
+extern "C" func cos(float x) float;
+extern "C" func tan(float x) float;
+extern "C" func asin(float x) float;
+extern "C" func acos(float x) float;
+extern "C" func atan(float x) float;
+extern "C" func atan2(float y, float x) float;
+extern "C" func sqrt(float x) float;
+extern "C" func pow(float base, float exp) float;
+extern "C" func exp(float x) float;
+extern "C" func log(float x) float;
+extern "C" func floor(float x) float;
+extern "C" func ceil(float x) float;
+extern "C" func round(float x) float;
+extern "C" func fmod(float x, float y) float;
+
+func _raw_sin(float x) float             { return sin(x); }
+func _raw_cos(float x) float             { return cos(x); }
+func _raw_tan(float x) float             { return tan(x); }
+func _raw_asin(float x) float            { return asin(x); }
+func _raw_acos(float x) float            { return acos(x); }
+func _raw_atan(float x) float            { return atan(x); }
+func _raw_atan2(float y, float x) float  { return atan2(y, x); }
+func _raw_sqrt(float x) float            { return sqrt(x); }
+func _raw_pow(float b, float e) float    { return pow(b, e); }
+func _raw_exp(float x) float             { return exp(x); }
+func _raw_log(float x) float             { return log(x); }
+func _raw_floor(float x) float           { return floor(x); }
+func _raw_ceil(float x) float            { return ceil(x); }
+func _raw_round(float x) float           { return round(x); }
+func _raw_fmod(float x, float y) float   { return fmod(x, y); }
+
+namespace math {
+    const float PI      = 3.14159265358979323846;
+    const float TAU     = 6.28318530717958647692;
+    const float HALF_PI = 1.57079632679489661923;
+    const float E       = 2.71828182845904523536;
+    const float DEG2RAD = 0.01745329251994329577;
+    const float RAD2DEG = 57.2957795130823208768;
+
+    // --- Trigonometry & Roots ---
+    func sin(float x) float             { return _raw_sin(x); }
+    func cos(float x) float             { return _raw_cos(x); }
+    func tan(float x) float             { return _raw_tan(x); }
+    func asin(float x) float            { return _raw_asin(x); }
+    func acos(float x) float            { return _raw_acos(x); }
+    func atan(float x) float            { return _raw_atan(x); }
+    func atan2(float y, float x) float  { return _raw_atan2(y, x); }
+    func sqrt(float x) float            { return _raw_sqrt(x); }
+    func pow(float b, float e) float    { return _raw_pow(b, e); }
+    func exp(float x) float             { return _raw_exp(x); }
+    func log(float x) float             { return _raw_log(x); }
+    func floor(float x) float           { return _raw_floor(x); }
+    func ceil(float x) float            { return _raw_ceil(x); }
+    func round(float x) float           { return _raw_round(x); }
+    func mod(float x, float y) float    { return _raw_fmod(x, y); }
+
+    func to_radians(float deg) float { return deg * DEG2RAD; }
+    func to_degrees(float rad) float { return rad * RAD2DEG; }
+
+    func sign(float x) float {
+        if x > 0 { return 1; }
+        if x < 0 { return -1; }
+        return 0;
+    }
+
+    func approx_eq(float a, float b, float eps = 0.00001) bool {
+        return (a - b).abs() <= eps;
+    }
+
+    // --- Interpolation & Game Math ---
+    func lerp(float a, float b, float t) float {
+        return a + (b - a) * t;
+    }
+
+    func inv_lerp(float a, float b, float v) float {
+        if approx_eq(a, b) { return 0; }
+        return (v - a) / (b - a);
+    }
+
+    func remap(float in_min, float in_max, float out_min, float out_max, float v) float {
+        let float t = inv_lerp(in_min, in_max, v);
+        return lerp(out_min, out_max, t);
+    }
+
+    func smoothstep(float edge0, float edge1, float x) float {
+        let float t = inv_lerp(edge0, edge1, x).clamp(0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    func move_towards(float current, float target, float max_delta) float {
+        let float diff = target - current;
+        if diff.abs() <= max_delta {
+            return target;
+        }
+        return current + sign(diff) * max_delta;
+    }
+
+    // --- 64-bit Linear Congruential PRNG ---
+    struct Rng {
+        int state;
+    }
+
+    let Rng global_rng = Rng { state: 123456789 };
+
+    extend Rng {
+        func set_seed(int s) {
+            if s == 0 { s = 987654321; }
+            self.state = s;
+        }
+
+        func next_u63() int {
+            self.state = self.state * 6364136223846793005 + 1442695040888963407;
+            let int v = self.state;
+            if v < 0 { v = -v; }
+            return v;
+        }
+
+        func next_float() float {
+            let int v = self.next_u63() % 10000000;
+            return (float)v / 10000000;
+        }
+
+        func next_int(int lo, int hi) int {
+            if hi <= lo { return lo; }
+            let int span = hi - lo + 1;
+            return lo + (self.next_u63() % span);
+        }
+
+        func next_range(float lo, float hi) float {
+            return lerp(lo, hi, self.next_float());
+        }
+    }
+
+    func seed(int s)                    { global_rng.set_seed(s); }
+    func rand_float() float             { return global_rng.next_float(); }
+    func rand_int(int lo, int hi) int   { return global_rng.next_int(lo, hi); }
+    func rand_range(float lo, float hi) float { return global_rng.next_range(lo, hi); }
+}

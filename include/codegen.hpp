@@ -49,6 +49,8 @@ private:
     std::vector<std::string> scope_path;
     std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loop_stack; // {continue_bb, break_bb}
 
+    llvm::Value* current_sret_ptr = nullptr;
+
     // --- Scope & Type Helpers ---
     void enter_scope();
     void exit_scope();

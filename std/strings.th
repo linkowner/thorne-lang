@@ -7,30 +7,30 @@ extern "C" func strtoll(str s, **char endptr, i32 base) int;
 extern "C" func strtod(str s, **char endptr) float;
 
 extend str {
-    func len() int {
+    const func len() int {
         return strlen(self);
     }
 
-    func is_empty() bool {
+    const func is_empty() bool {
         return strlen(self) == 0;
     }
 
-    func at(int index) char {
+    const func at(int index) char {
         let *char p = (*char)self;
         return p[index];
     }
 
-    func contains(str sub) bool {
+    const func contains(str sub) bool {
         return strstr(self, sub) != null;
     }
 
-    func starts_with(str prefix) bool {
+    const func starts_with(str prefix) bool {
         let int plen = strlen(prefix);
         if plen > strlen(self) { return false; }
         return strncmp(self, prefix, plen) == 0;
     }
 
-    func slice(int start, int end) str {
+    const func slice(int start, int end) str {
         let int n = strlen(self);
         if start < 0 { start = 0; }
         if end > n { end = n; }
@@ -44,11 +44,30 @@ extend str {
         return (str)buf;
     }
 
-    func to_int() int {
+    const func to_int() int {
         return strtoll(self, null, 10);
     }
 
-    func to_float() float {
+    const func to_float() float {
         return strtod(self, null);
+    }
+    const func to_str() str { return self; }
+}
+
+extend char {
+    const func to_str() str {
+        return (str)self;
+    }
+
+    const func is_digit() bool {
+        return self >= '0' && self <= '9';
+    }
+
+    const func is_alpha() bool {
+        return (self >= 'a' && self <= 'z') || (self >= 'A' && self <= 'Z') || self == '_';
+    }
+
+    const func is_space() bool {
+        return self == ' ' || self == '\t' || self == '\n' || self == '\r';
     }
 }

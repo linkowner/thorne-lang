@@ -1,0 +1,50 @@
+load mem;
+load methods;
+
+// Any
+namespace any {
+    enum Kind {
+        Null = 0,
+        Int,
+        Float,
+        Bool,
+        Str,
+        Ptr
+    }
+
+    struct Any {
+        Kind kind;
+        int i;
+        float f;
+        bool b;
+        str s;
+        *void ptr;
+    }
+
+    func from_null() Any       { return Any { kind: Kind::Null,  i: 0, f: 0, b: false, s: "", ptr: null }; }
+    func from_int(int v) Any   { return Any { kind: Kind::Int,   i: v, f: 0, b: false, s: "", ptr: null }; }
+    func from_float(float v) Any { return Any { kind: Kind::Float, i: 0, f: v, b: false, s: "", ptr: null }; }
+    func from_bool(bool v) Any { return Any { kind: Kind::Bool,  i: 0, f: 0, b: v,     s: "", ptr: null }; }
+    func from_str(str v) Any   { return Any { kind: Kind::Str,   i: 0, f: 0, b: false, s: v,  ptr: null }; }
+    func from_ptr(*void p) Any { return Any { kind: Kind::Ptr,   i: 0, f: 0, b: false, s: "", ptr: p }; }
+
+    extend Any {
+        const func is_int() bool   { return self.kind == Kind::Int; }
+        const func is_float() bool { return self.kind == Kind::Float; }
+        const func is_bool() bool  { return self.kind == Kind::Bool; }
+        const func is_str() bool   { return self.kind == Kind::Str; }
+        const func is_ptr() bool   { return self.kind == Kind::Ptr; }
+
+        const func to_str() str {
+            switch self.kind {
+                case Kind::Null  { return "null"; }
+                case Kind::Int   { return self.i.to_str(); }
+                case Kind::Float { return self.f.to_str(); }
+                case Kind::Bool  { return self.b.to_str(); }
+                case Kind::Str   { return self.s; }
+                case Kind::Ptr   { return "<ptr>"; }
+                default          { return "null"; }
+            }
+        }
+    }
+}

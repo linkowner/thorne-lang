@@ -5,13 +5,73 @@
 #include <utility>
 
 using std::holds_alternative;
+using std::vector;
 using std::string;
 using std::move;
 using std::numeric_limits;
 
 namespace lang {
 
-void TypeChecker::check(ast::Program& program, const std::vector<const ast::Program*>& imports) {
+namespace {
+    string namespace_of(const string& full_name) {
+        auto pos = full_name.rfind("::");
+        return (pos == string::npos) ? "" : full_name.substr(0, pos);
+    }
+
+    template <typename LookupFn>
+    auto resolve_in_ns(const string& current_ns,
+                       const vector<vector<ast::UseDecl>>& use_scopes,
+                       const string& name,
+                       LookupFn lookup,
+                       string* resolved_name = nullptr) -> decltype(lookup(name)) {
+        if(!current_ns.empty()) {
+            string ns = current_ns;
+            while(true) {
+                string candidate = ns + "::" + name;
+                if(auto* sym = lookup(candidate)) {
+                    if(resolved_name) *resolved_name = candidate;
+                    return sym;
+                }
+                auto sep = ns.rfind("::");
+                if(sep == string::npos) break;
+                ns = ns.substr(0, sep);
+            }
+        }
+
+        // Check active `use` declarations
+        for(auto sit = use_scopes.rbegin(); sit != use_scopes.rend(); ++sit) {
+            for(auto uit = sit->rbegin(); uit != sit->rend(); ++uit) {
+                if(!uit->scope_ns.empty() &&
+                   current_ns != uit->scope_ns &&
+                   !current_ns.starts_with(uit->scope_ns + "::")) {
+                    continue;
+                }
+                // Specific symbol
+                if(uit->path == name || uit->path.ends_with("::" + name)) {
+                    if(auto* sym = lookup(uit->path)) {
+                        if(resolved_name) *resolved_name = uit->path;
+                        return sym;
+                    }
+                }
+                // Whole namespace
+                string candidate = uit->path + "::" + name;
+                if(auto* sym = lookup(candidate)) {
+                    if(resolved_name) *resolved_name = candidate;
+                    return sym;
+                }
+            }
+        }
+
+        if(auto* sym = lookup(name)) {
+            if(resolved_name) *resolved_name = name;
+            return sym;
+        }
+        return nullptr;
+    }
+}
+void TypeChecker::check(ast::Program& program, const vector<const ast::Program*>& imports) {
+    use_scopes.emplace_back(program.uses);
+
     // Register struct names (imported + local)
     for(const auto* imp : imports) {
         for(const auto& s : imp->structs) {
@@ -19,7 +79,7 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
             StructSymbol sym;
             sym.name = s.name;
             sym.loc = s.loc;
-            symbols.define_struct(s.name, std::move(sym));
+            symbols.define_struct(s.name, move(sym));
         }
     }
     for(const auto& s : program.structs) {
@@ -27,7 +87,7 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
         StructSymbol sym;
         sym.name = s.name;
         sym.loc = s.loc;
-        if(!symbols.define_struct(s.name, std::move(sym))) {
+        if(!symbols.define_struct(s.name, move(sym))) {
             error(s.loc, "Redefinition of struct '" + s.name + "'");
         }
     }
@@ -77,14 +137,18 @@ void TypeChecker::check(ast::Program& program, const std::vector<const ast::Prog
 
     // Local global vars
     for(auto& global : program.globals) {
+        current_namespace = namespace_of(global.name);
         check_var_decl(global);
     }
+    current_namespace.clear();
 
     // Local func bodies
     for(auto& func : program.functions) {
         if(!func.type_params.empty()) continue;
         check_func_decl(func);
     }
+
+    use_scopes.pop_back();
 }
 
 void TypeChecker::error(SourceLocation loc, string message) const {
@@ -156,7 +220,7 @@ string TypeChecker::type_name(const ast::Type& type) const {
         case Array:     return "[" + type_name(type->inner) + "; " + std::to_string(type->array_size) + "]";
 
         case Func: {
-            std::string sig = "func(";
+            string sig = "func(";
             for(std::size_t i = 0; i < type->param_types.size(); ++i) {
                 if(i > 0) sig += ", ";
                 sig += type_name(type->param_types[i]);
@@ -173,16 +237,26 @@ string TypeChecker::type_name(const ast::Type& type) const {
 
 // --- Declarations & Statements ---
 void TypeChecker::declare_func(const ast::FuncDecl& func) {
+    string prev_ns = current_namespace;
+    current_namespace = namespace_of(func.name);
+
+    if(func.return_type) {
+        is_valid_type(func.return_type, func.loc);
+    }
+    
     FuncSymbol symbol;
     symbol.return_type = func.return_type;
     symbol.is_variadic = func.is_variadic;
     symbol.is_extern = func.is_extern;
+    symbol.is_const = func.is_const;
     symbol.loc = func.loc;
 
     bool saw_default = false;
     for(const auto& param : func.params) {
         if(!param.type) {
             error(param.loc, "Parameter '" + param.name + "' must have an explicit type");
+        } else {
+            is_valid_type(param.type, param.loc);
         }
         if(param.init) {
             saw_default = true;
@@ -194,21 +268,11 @@ void TypeChecker::declare_func(const ast::FuncDecl& func) {
         symbol.param_types.push_back(param.type);
     }
 
+    current_namespace = prev_ns;
+
     if(const FuncSymbol* existing = symbols.lookup_func(func.name)) {
-        bool matching_extern = func.is_extern && existing->is_extern &&
-                               func.is_variadic == existing->is_variadic &&
-                               ast::same_type(func.return_type, existing->return_type) &&
-                               symbol.param_types.size() == existing->param_types.size();
-        if(matching_extern) {
-            for(std::size_t i = 0; i < symbol.param_types.size(); ++i) {
-                if(!ast::same_type(symbol.param_types[i], existing->param_types[i])) {
-                    matching_extern = false;
-                    break;
-                }
-            }
-        }
-        if(matching_extern) {
-            return; // Identical extern "C" declaration across modules is valid
+        if(func.is_extern && existing->is_extern) {
+            return; // Identical C symbol across modules is valid
         }
 
         error(func.loc, "Redefinition of function '" + func.name + "'");
@@ -227,12 +291,10 @@ void TypeChecker::declare_enum(const ast::EnumDecl& ed) {
             error(v.loc, "Duplicate variant '" + v.name + "' in enum '" + ed.name + "'");
         }
     }
-    if(!symbols.define_enum(ed.name, std::move(sym))) {
+    if(!symbols.define_enum(ed.name, move(sym))) {
         error(ed.loc, "Redefinition of enum '" + ed.name + "'");
     }
 }
-
-
 
 void TypeChecker::check_func_decl(ast::FuncDecl& func) {
     if(func.is_extern) {
@@ -241,8 +303,12 @@ void TypeChecker::check_func_decl(ast::FuncDecl& func) {
         }
         return;
     }
-    
+
+    string prev_ns = current_namespace;
+    current_namespace = namespace_of(func.name);
+
     symbols.enter_scope(true);
+    use_scopes.emplace_back();
     ast::Type prev_return = current_return_type;
     current_return_type = func.return_type;
 
@@ -263,8 +329,11 @@ void TypeChecker::check_func_decl(ast::FuncDecl& func) {
     check_block(func.body, false);
 
     current_return_type = prev_return;
+    use_scopes.pop_back();
     symbols.exit_scope();
+    current_namespace = prev_ns;
 }
+
 void TypeChecker::check_var_decl(ast::VarDecl& decl) {
     if(decl.type && !is_valid_type(decl.type, decl.loc)) {
         return;
@@ -319,17 +388,30 @@ void TypeChecker::check_var_decl(ast::VarDecl& decl) {
     }
 }
 void TypeChecker::check_block(ast::BlockStmt& block, bool create_scope) {
-    if(create_scope) symbols.enter_scope();
+    if(create_scope) {
+        symbols.enter_scope();
+        use_scopes.emplace_back();
+    }
     for(auto& stmt: block.stmts) {
         if(stmt) check_stmt(*stmt);
     }
-    if(create_scope) symbols.exit_scope();
+    if(create_scope) {
+        use_scopes.pop_back();
+        symbols.exit_scope();
+    }
 }
 void TypeChecker::check_stmt(ast::Stmt& stmt) {
     if(auto* var_decl = dynamic_cast<ast::VarDecl*>(&stmt)) return check_var_decl(*var_decl);
     if(auto* func_decl = dynamic_cast<ast::FuncDecl*>(&stmt)) {
         declare_func(*func_decl);
         return check_func_decl(*func_decl);
+    }
+
+    if(auto* ud = dynamic_cast<ast::UseDecl*>(&stmt)) {
+        if(!use_scopes.empty()) {
+            use_scopes.back().push_back(*ud);
+        }
+        return;
     }
 
     if(auto* block = dynamic_cast<ast::BlockStmt*>(&stmt))      return check_block(*block, true);
@@ -354,12 +436,32 @@ void TypeChecker::check_stmt(ast::Stmt& stmt) {
 void TypeChecker::check_assign(ast::AssignStmt& stmt) {
     if(!stmt.target || !stmt.value) return;
 
+    auto check_const_root = [&](const ast::Expr* root) {
+        while (true) {
+            if(auto* m = dynamic_cast<const ast::MemberExpr*>(root)) {
+                root = m->object.get();
+            } else if(auto* idx = dynamic_cast<const ast::IndexExpr*>(root)) {
+                root = idx->target.get();
+            } else {
+                break;
+            }
+        }
+        if(auto* v = dynamic_cast<const ast::VarExpr*>(root)) {
+            if(const VarSymbol* sym = symbols.lookup_var(v->name); sym && sym->is_const) {
+                error(stmt.loc, "Cannot assign to constant '" + v->name + "'");
+            }
+        }
+    };
+
     if(auto* var = dynamic_cast<ast::VarExpr*>(stmt.target.get())) {
-        const VarSymbol* symbol = symbols.lookup_var(var->name);
+        string resolved;
+        const VarSymbol* symbol = resolve_in_ns(current_namespace, use_scopes, var->name,
+            [&](const auto& k) { return symbols.lookup_var(k); }, &resolved);
         if(!symbol) {
             error(var->loc, "Undefined variable '" + var->name + "'");
             return;
         }
+        var->name = move(resolved);
         if(symbol->is_const) {
             error(stmt.loc, "Cannot assign to constant '" + var->name + "'");
         }
@@ -368,8 +470,10 @@ void TypeChecker::check_assign(ast::AssignStmt& stmt) {
             error(stmt.loc, "Invalid assignment target");
             return;
         }
-    } else if(!dynamic_cast<ast::MemberExpr*>(stmt.target.get()) &&
-               !dynamic_cast<ast::IndexExpr*>(stmt.target.get())) {
+    } else if(dynamic_cast<ast::MemberExpr*>(stmt.target.get()) ||
+              dynamic_cast<ast::IndexExpr*>(stmt.target.get())) {
+        check_const_root(stmt.target.get());
+    } else {
         error(stmt.loc, "Invalid assignment target");
         return;
     }
@@ -493,6 +597,9 @@ void TypeChecker::check_switch(ast::SwitchStmt& stmt) {
 
 // --- Struct & Composite Helpers ---
 void TypeChecker::check_struct_decl(const ast::StructDecl& decl) {
+    string prev_ns = current_namespace;
+    current_namespace = namespace_of(decl.name);
+    
     StructSymbol updated;
     updated.name = decl.name;
     updated.loc = decl.loc;
@@ -517,8 +624,10 @@ void TypeChecker::check_struct_decl(const ast::StructDecl& decl) {
     }
 
     if(auto* existing = const_cast<StructSymbol*>(symbols.lookup_struct(decl.name))) {
-        *existing = std::move(updated);
+        *existing = move(updated);
     }
+
+    current_namespace = prev_ns;
 }
 
 bool TypeChecker::is_valid_type(const ast::Type& type, SourceLocation loc) {
@@ -534,7 +643,11 @@ bool TypeChecker::is_valid_type(const ast::Type& type, SourceLocation loc) {
         return is_valid_type(type->inner, loc);
     }
     if(type->kind == ast::TypeKind::Custom) {
-        if(!symbols.lookup_struct(type->name) && !symbols.lookup_enum(type->name)) {
+        string resolved;
+        if(resolve_in_ns(current_namespace, use_scopes, type->name, [&](const auto& k) { return symbols.lookup_struct(k); }, &resolved) ||
+           resolve_in_ns(current_namespace, use_scopes, type->name, [&](const auto& k) { return symbols.lookup_enum(k); }, &resolved)) {
+            const_cast<ast::TypeNode*>(type.get())->name = move(resolved);
+        } else {
             error(loc, "Unknown type '" + type->name + "'");
             return false;
         }
@@ -594,13 +707,16 @@ ast::Type TypeChecker::check_index(ast::IndexExpr& expr) {
 }
 
 ast::Type TypeChecker::check_struct_init(ast::StructInitExpr& expr) {
-    const StructSymbol* sym = symbols.lookup_struct(expr.struct_name);
+    string resolved;
+    const StructSymbol* sym = resolve_in_ns(current_namespace, use_scopes, expr.struct_name,
+        [&](const auto& k) { return symbols.lookup_struct(k); }, &resolved);
     if(!sym) {
         error(expr.loc, "Unknown struct '" + expr.struct_name + "'");
         return nullptr;
     }
+    expr.struct_name = move(resolved);
 
-    std::unordered_set<std::string> seen;
+    std::unordered_set<string> seen;
     for(auto& field_init : expr.fields) {
         if(!seen.insert(field_init.name).second) {
             error(field_init.loc, "Duplicate field '" + field_init.name + "' in initializer");
@@ -687,6 +803,10 @@ ast::Type TypeChecker::check_literal(ast::LiteralExpr& expr, const ast::Type& ex
     if(holds_alternative<string>(expr.value))         return ast::make_type(Str);
 
     if(auto* val = std::get_if<int64_t>(&expr.value)) {
+        if(expected && is_float(expected)) {
+            expr.value = static_cast<double>(*val);
+            return expected;
+        }
         if(expected && expected->kind == Int8) {
             if(*val < numeric_limits<int8_t>::min() || *val > numeric_limits<int8_t>::max()) {
                 error(expr.loc, "Integer literal out of range for 'i8'");
@@ -722,26 +842,46 @@ ast::Type TypeChecker::check_literal(ast::LiteralExpr& expr, const ast::Type& ex
     return nullptr;
 }
 ast::Type TypeChecker::check_var(ast::VarExpr& expr) {
-    if(auto pos = expr.name.rfind("::"); pos != std::string::npos) {
-        std::string enum_name = expr.name.substr(0, pos);
-        std::string var_name = expr.name.substr(pos + 2);
-        if(const EnumSymbol* es = symbols.lookup_enum(enum_name)) {
+    if(auto pos = expr.name.rfind("::"); pos != string::npos) {
+        string enum_name = expr.name.substr(0, pos);
+        string var_name = expr.name.substr(pos + 2);
+        string resolved_enum;
+        if(const EnumSymbol* es = resolve_in_ns(current_namespace, use_scopes, enum_name,
+                [&](const auto& k) { return symbols.lookup_enum(k); }, &resolved_enum)) {
             if(es->variants.count(var_name)) {
-                return ast::make_custom(enum_name);
+                expr.name = resolved_enum + "::" + var_name;
+                return ast::make_custom(resolved_enum);
             }
             error(expr.loc, "Enum '" + enum_name + "' has no variant '" + var_name + "'");
             return nullptr;
         }
     }
-    if(const VarSymbol* symbol = symbols.lookup_var(expr.name)) {
+    string resolved_var;
+    if(const VarSymbol* symbol = resolve_in_ns(current_namespace, use_scopes, expr.name,
+            [&](const auto& k) { return symbols.lookup_var(k); }, &resolved_var)) {
+        expr.name = move(resolved_var);
         if(symbol->type && symbol->type->kind == ast::TypeKind::Ref) {
             return symbol->type->inner;
         }
         return symbol->type;
     }
-    if(const FuncSymbol* func = symbols.lookup_func(expr.name)) {
+    string resolved_fn;
+    if(const FuncSymbol* func = resolve_in_ns(current_namespace, use_scopes, expr.name,
+            [&](const auto& k) { return symbols.lookup_func(k); }, &resolved_fn)) {
+        expr.name = move(resolved_fn);
         return ast::make_func(func->param_types, func->return_type);
     }
+    for(const auto& scope_list : use_scopes) {
+        for(const auto& u : scope_list) {
+            if(const EnumSymbol* es = symbols.lookup_enum(u.path)) {
+                if(es->variants.count(expr.name)) {
+                    expr.name = u.path + "::" + expr.name;
+                    return ast::make_custom(u.path);
+                }
+            }
+        }
+    }
+
     error(expr.loc, "Undefined variable '" + expr.name + "'");
     return nullptr;
 }
@@ -802,6 +942,10 @@ ast::Type TypeChecker::check_binary(ast::BinaryExpr& expr) {
     ast::Type left_type = check_expr(*expr.left);
     ast::Type right_type = check_expr(*expr.right, left_type);
     if(!left_type || !right_type) return nullptr;
+
+    if(is_integer(left_type) && is_float(right_type)) {
+        left_type = check_expr(*expr.left, right_type);
+    }
 
     switch (expr.op) {
         case TokenType::AmpersandAmpersand:
@@ -885,15 +1029,23 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
         ast::Type base_t = (obj_t->kind == ast::TypeKind::Ref || obj_t->kind == ast::TypeKind::Ptr)
             ? obj_t->inner : obj_t;
 
-        std::string method_name = ast::type_key(base_t) + "::" + mem->member;
+        string method_name = ast::type_key(base_t) + "::" + mem->member;
         if(const FuncSymbol* func = symbols.lookup_func(method_name)) {
             bool expects_ref_self = !func->param_types.empty() &&
                                     func->param_types[0] &&
                                     func->param_types[0]->kind == ast::TypeKind::Ref;
 
-            if(expects_ref_self && obj_t->kind != ast::TypeKind::Ptr && !is_lvalue(*mem->object)) {
-                error(expr.loc, "Cannot call mutating method '" + mem->member + "' on temporary rvalue");
-                return func->return_type;
+            if(expects_ref_self && !func->is_const && obj_t->kind != ast::TypeKind::Ptr) {
+                if(!is_lvalue(*mem->object)) {
+                    error(expr.loc, "Cannot call mutating method '" + mem->member + "' on temporary rvalue");
+                    return func->return_type;
+                }
+                if(auto* root_var = dynamic_cast<ast::VarExpr*>(mem->object.get())) {
+                    if(const VarSymbol* vs = symbols.lookup_var(root_var->name); vs && vs->is_const) {
+                        error(expr.loc, "Cannot call mutating method '" + mem->member + "' on constant '" + root_var->name + "'");
+                        return func->return_type;
+                    }
+                }
             }
 
             std::size_t min_user_args = (func->required_params > 0) ? (func->required_params - 1) : 0;
@@ -937,15 +1089,18 @@ ast::Type TypeChecker::check_call(ast::CallExpr& expr) {
             target_var->loc = mem->loc;
             target_var->type = ast::make_func(func->param_types, func->return_type);
 
-            expr.args.insert(expr.args.begin(), std::move(mem->object));
-            expr.callee = std::move(target_var);
+            expr.args.insert(expr.args.begin(), move(mem->object));
+            expr.callee = move(target_var);
             return func->return_type;
         }
     }
 
     // Direct call by function name 
     if(auto* callee_var = dynamic_cast<ast::VarExpr*>(expr.callee.get())) {
-        if(const FuncSymbol* func = symbols.lookup_func(callee_var->name)) {
+        string resolved;
+        if(const FuncSymbol* func = resolve_in_ns(current_namespace, use_scopes, callee_var->name,
+                [&](const auto& k) { return symbols.lookup_func(k); }, &resolved)) {
+            callee_var->name = move(resolved);
             expr.callee->type = ast::make_func(func->param_types, func->return_type);
 
             bool wrong_count = func->is_variadic

@@ -60,9 +60,29 @@ private:
     bool link_executable(const std::filesystem::path& obj_path, const BuildOptions& options,  std::string& used_linker);
 
 public:
-    explicit Driver(DiagnosticEngine& diagnostics) : diagnostics(diagnostics) {}
+    explicit Driver(DiagnosticEngine& diagnostics) : diagnostics(diagnostics) {}    
 
     bool build(const BuildOptions& options);
+
+    // LSP Server
+    struct CompletionSymbol {
+        std::string label;
+        std::string detail;
+        std::string insert_text;
+        int kind; // 2=Method, 3=Function, 5=Field, 6=Variable, 13=Enum, 20=EnumMember, 22=Struct
+    };
+
+    bool check_buffer(
+        const std::filesystem::path& file_path,
+        const std::string& source_text,
+        const std::vector<std::filesystem::path>& search_paths = {}
+    );
+    std::vector<CompletionSymbol> get_completions(
+        const std::filesystem::path& file_path,
+        const std::string& source_text,
+        int line,
+        int character
+    );
 };
 
 }

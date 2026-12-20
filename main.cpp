@@ -6,6 +6,7 @@
 #include "config.hpp"
 #include "diagnostics.hpp"
 #include "driver.hpp"
+#include "lsp/lsp_server.hpp"
 
 namespace {
     void print_help() {
@@ -40,6 +41,8 @@ int main(int argc, char** argv) {
         if(arg == "-h" || arg == "--help") {
             print_help();
             return 0;
+        } else if (arg == "--lsp") {
+            return lang::lsp::run_server();
         } else if (arg == "-v" || arg == "--version") {
             std::cout << lang::config::COMPILER_NAME << " (" << lang::config::LANG_NAME << ") "
                       << lang::config::VERSION << '\n';

@@ -39,14 +39,14 @@ Token Lexer::make_token(TokenType type) const {
     return Token{
         .type = type,
         .name = source.substr(start_offset, offset - start_offset),
-        .location = SourceLocation{start_offset, start_line}
+        .location = SourceLocation{start_offset, start_line, start_column}
     };
 }
 
 Token Lexer::error_token(string message) const {
     diagnostics.report(
         Stage::Lexer,
-        SourceLocation{start_offset, start_line},
+        SourceLocation{start_offset, start_line, start_column},
         move(message)
     );
     return make_token(TokenType::Unknown);
@@ -56,6 +56,8 @@ TokenType Lexer::get_keyword(string_view keyword) const {
     static const unordered_map<string_view, TokenType> keywords = {
         // Utils
         {"load",        TokenType::Load},
+        {"use",         TokenType::Use},
+
         {"extend",      TokenType::Extend},
 
         {"extern",      TokenType::Extern},
@@ -112,8 +114,16 @@ TokenType Lexer::get_keyword(string_view keyword) const {
 Token Lexer::scan_token() {
     start_offset = offset;
     start_line = line;
+    start_column = column;
 
     char c = next();
+    
+    // Format string literal (f"..."):
+    if(c == 'f' && peek() == '"') {
+        next(); // consume '"'
+        fstr_brace_stack.push_back(0);
+        return make_token(TokenType::FStrStart);
+    }
 
     // Keyword/Identifier:
     if(std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
@@ -226,8 +236,16 @@ Token Lexer::scan_token() {
         case '[': return make_token(TokenType::LBracket);
         case ']': return make_token(TokenType::RBracket);
 
-        case '{': return make_token(TokenType::LBrace);
-        case '}': return make_token(TokenType::RBrace);
+        case '{':
+            if(!fstr_brace_stack.empty() && fstr_brace_stack.back() > 0) {
+                fstr_brace_stack.back()++;
+            }
+            return make_token(TokenType::LBrace);
+        case '}':
+            if(!fstr_brace_stack.empty() && fstr_brace_stack.back() > 0) {
+                fstr_brace_stack.back()--;
+            }
+            return make_token(TokenType::RBrace);
         
         case ':':
             if(peek() == ':') { next(); return make_token(TokenType::ColonColon); }
@@ -237,18 +255,79 @@ Token Lexer::scan_token() {
     return error_token(string("Unexpected character '") + c + "'");
 }
 
+Token Lexer::scan_fstr_chunk() {
+    start_offset = offset;
+    start_line = line;
+    start_column = column;
+
+    if(peek() == '"') {
+        next(); // consume closing '"'
+        fstr_brace_stack.pop_back();
+        return make_token(TokenType::FStrEnd);
+    }
+
+    if(peek() == '{') {
+        if(peek(1) == '{') {
+            next();
+            next();
+            return Token{TokenType::StrLiteral, "\"{\"", SourceLocation{start_offset, start_line, start_column}};
+        }
+        next(); // consume '{'
+        fstr_brace_stack.back() = 1;
+        return make_token(TokenType::LBrace);
+    }
+
+    std::string chunk = "\"";
+    while(!is_at_end()) {
+        char ch = peek();
+        if(ch == '"') break;
+        if(ch == '{') {
+            if(peek(1) == '{') {
+                chunk += '{';
+                next();
+                next();
+                continue;
+            }
+            break;
+        }
+        if(ch == '}' && peek(1) == '}') {
+            chunk += '}';
+            next();
+            next();
+            continue;
+        }
+        if(ch == '\\' && peek(1) != '\0') {
+            chunk += next();
+            chunk += next();
+            continue;
+        }
+        chunk += next();
+    }
+    chunk += '"';
+    return Token{TokenType::StrLiteral, std::move(chunk), SourceLocation{start_offset, start_line, start_column}};
+}
+
 vector<Token> Lexer::tokenize() {
     vector<Token> tokenized;
 
     while(!is_at_end()) {
+        if(!fstr_brace_stack.empty() && fstr_brace_stack.back() == 0) {
+            tokenized.push_back(scan_fstr_chunk());
+            continue;
+        }
         skip_whitespace();
         if(is_at_end()) break;
 
         Token token = scan_token();
         tokenized.push_back(token);
-    };
+    }
 
-    tokenized.push_back(Token{TokenType::Eof, "", SourceLocation{offset, line}});
+    if(!fstr_brace_stack.empty()) {
+        diagnostics.report(Stage::Lexer, SourceLocation{offset, line, column},
+            "Unterminated format string literal");
+    }
+
+    tokenized.push_back(Token{TokenType::Eof, "", SourceLocation{offset, line, column}});
     return tokenized;
 }
 

@@ -377,6 +377,15 @@ struct LoadDecl: Stmt {
           is_global(is_global) {}
 };
 
+struct UseDecl : Stmt {
+    std::string path;
+    std::string scope_ns; // "" at top-level
+
+    explicit UseDecl(std::string path, std::string scope_ns = "")
+        : path(std::move(path)), scope_ns(std::move(scope_ns)) {}
+};
+
+
 struct StructField {
     std::string name;
     Type type;
@@ -387,12 +396,14 @@ struct StructDecl : Stmt {
     std::string name;
     std::vector<StructField> fields;
     std::vector<std::string> type_params;
+    bool is_const = false;
 
     explicit StructDecl(std::string name, std::vector<StructField> fields,
-                        std::vector<std::string> type_params = {})
+                        std::vector<std::string> type_params = {}, bool is_const = false)
         : name(std::move(name)),
           fields(std::move(fields)),
-          type_params(std::move(type_params)) {}
+          type_params(std::move(type_params)),
+          is_const(is_const) {}
 };
 
 struct EnumVariant {
@@ -438,10 +449,11 @@ struct FuncDecl : Stmt {
     bool is_variadic = false;
     bool is_export_c = false;
     std::vector<std::string> type_params;
-
+    bool is_const = false;
+    
     explicit FuncDecl(std::string name, std::vector<Param> params, Type return_type, BlockStmt body,
                       bool is_extern = false, bool is_variadic = false, bool is_export_c = false,
-                      std::vector<std::string> type_params = {})
+                      std::vector<std::string> type_params = {}, bool is_const = false)
         : name(std::move(name)),
           params(std::move(params)),
           return_type(std::move(return_type)),
@@ -449,12 +461,14 @@ struct FuncDecl : Stmt {
           is_extern(is_extern),
           is_variadic(is_variadic),
           is_export_c(is_export_c),
-          type_params(std::move(type_params)) {}
+          type_params(std::move(type_params)),
+          is_const(is_const) {}
 };
 
 // --- Program ---
 struct Program {
     std::vector<LoadDecl> loads;
+    std::vector<UseDecl> uses;
     std::vector<EnumDecl> enums;
     std::vector<StructDecl> structs;
     std::vector<VarDecl> globals;

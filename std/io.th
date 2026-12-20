@@ -1,25 +1,39 @@
-extern "C" func puts(str s) i32;
-extern "C" func printf(str fmt, ...) i32;
-extern "C" func scanf(str fmt, ...) i32;
-extern "C" func fflush(*void stream) i32;
+load methods;
+
+extern "C" func printf(str fmt, ...) int;
 extern "C" func malloc(int size) *void;
+extern "C" func getchar() int;
 
 namespace io {
-    func print(str s) {
-        printf("%s", s);
-        fflush(null);
+    func print<T>(T val) {
+        printf("%s", val.to_str());
     }
 
-    func println(str s = "") {
-        puts(s);
+    func println<T>(T val) {
+        printf("%s\n", val.to_str());
+    }
+
+    func newline() {
+        printf("\n");
     }
 
     func input(str prompt = "") str {
         if prompt != "" {
-            io::print(prompt);
+            printf("%s", prompt);
         }
-        let *void buf = malloc(1024);
-        scanf("%1023[^\n]", buf);
+        let *i8 buf = (*i8)malloc(1024);
+        let int len = 0;
+        while len < 1023 {
+            let int ch = getchar();
+            if ch == -1 || ch == 10 {
+                break;
+            }
+            if ch != 13 {
+                buf[len] = (i8)ch;
+                len += 1;
+            }
+        }
+        buf[len] = (i8)0;
         return (str)buf;
     }
 }
