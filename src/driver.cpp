@@ -34,7 +34,8 @@ using std::unordered_set;
 using std::optional;
 using std::string_view;
 
-#ifdef LANG_HAS_LLD
+#include <llvm/Config/llvm-config.h>
+#if defined(LANG_HAS_LLD) && !defined(__APPLE__) && (LLVM_VERSION_MAJOR < 22)
     #include <llvm/ADT/ArrayRef.h>
     #include <llvm/Support/raw_ostream.h>
     #if __has_include(<lld/Common/Driver.h>)
@@ -50,9 +51,6 @@ using std::string_view;
                 Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
             }
             namespace elf {
-                Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
-            }
-            namespace macho {
                 Result link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& out, llvm::raw_ostream& err, bool exitEarly, bool disableOutput);
             }
         }
@@ -265,8 +263,8 @@ bool Driver::emit_object_file(llvm::Module& module, const fs::path& obj_path, bo
 }
 
 bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& options, string& used_linker) {
-#ifdef LANG_HAS_LLD
-    {
+#if defined(LANG_HAS_LLD) && !defined(__APPLE__) && (LLVM_VERSION_MAJOR < 22)
+{
         string lld_out, lld_err;
         llvm::raw_string_ostream out_os(lld_out), err_os(lld_err);
 
@@ -369,27 +367,6 @@ bool Driver::link_executable(const fs::path& obj_path, const BuildOptions& optio
         lld::CommonLinkerContext::destroy();
         if(linked) {
             used_linker = "LLD (COFF)";
-            return true;
-        }
-#elif defined(__APPLE__)
-        vector<string> owned_lld = {
-            "ld64.lld",
-            "--threads=1",
-            obj_path.string(),
-            "-o", options.output_path.string(),
-            "-lSystem"
-        };
-        for(const auto& dir : options.lib_paths) owned_lld.push_back("-L" + dir);
-        for(const auto& lib : options.libs) owned_lld.push_back("-l" + lib);
-
-        vector<const char*> lld_args;
-        lld_args.reserve(owned_lld.size());
-        for(const auto& a : owned_lld) lld_args.push_back(a.c_str());
-
-        bool linked = (lld::macho::link(lld_args, out_os, err_os, false, false).retCode == 0);
-        lld::CommonLinkerContext::destroy();
-        if(linked) {
-            used_linker = "LLD (Mach-O)";
             return true;
         }
 #else
