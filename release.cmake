@@ -61,7 +61,7 @@ else()
 endif()
 
 execute_process(
-    COMMAND ${NPX_CMD} @vscode/vsce package --allow-missing-repository -o "${OUT_VSIX}"
+    COMMAND ${NPX_CMD} --yes @vscode/vsce package --allow-missing-repository -o "${OUT_VSIX}"
     WORKING_DIRECTORY "${EXT_DIR}"
     INPUT_FILE "${NULL_DEV}"
     RESULT_VARIABLE RC
