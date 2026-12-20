@@ -1,0 +1,101 @@
+{
+  "name": "Thorne",
+  "scopeName": "source.thorne",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#namespaces" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.thorne", "match": "//.*$" },
+        { "name": "comment.block.thorne", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.thorne",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.thorne", "match": "\\\\." }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.thorne",
+      "begin": "'",
+      "end": "'",
+      "patterns": [
+        { "name": "constant.character.escape.thorne", "match": "\\\\." }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.float.thorne", "match": "\\b[0-9]+\\.[0-9]+\\b" },
+        { "name": "constant.numeric.integer.thorne", "match": "\\b[0-9]+\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.thorne",
+          "match": "\\b(if|else|while|for|in|loop|break|continue|return|switch|case|default)\\b"
+        },
+        {
+          "name": "keyword.other.thorne",
+          "match": "\\b(load|use|namespace|struct|enum|extend|func|let|const|extern|export|sizeof)\\b"
+        },
+        {
+          "name": "constant.language.thorne",
+          "match": "\\b(true|false|null)\\b"
+        },
+        {
+          "name": "variable.language.self.thorne",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.thorne",
+          "match": "\\b(int|float|bool|char|str|void|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b"
+        },
+        {
+          "name": "entity.name.type.thorne",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "namespaces": {
+      "patterns": [
+        {
+          "name": "entity.name.namespace.thorne",
+          "match": "\\b[a-z_][a-z0-9_]*(?=::)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.thorne",
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.thorne",
+          "match": "(::|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|\\+\\+|--|[+\\-*/%=<>!&*])"
+        }
+      ]
+    }
+  }
+}

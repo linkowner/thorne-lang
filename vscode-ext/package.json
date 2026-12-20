@@ -1,0 +1,68 @@
+{
+	"name": "thorne-lang",
+	"displayName": "Thorne Language",
+	"description": "Syntax highlighting, icons, and LSP support for Thorne (.th)",
+	"version": "1.0.0",
+	"publisher": "gury-dannie",
+	"engines": {
+		"vscode": "^1.75.0"
+	},
+	"activationEvents": [
+		"onLanguage:thorne"
+	],
+	"categories": [
+		"Programming Languages"
+	],
+	"contributes": {
+		"languages": [
+			{
+				"id": "thorne",
+				"aliases": [
+					"Thorne",
+					"thorne"
+				],
+				"extensions": [
+					".th"
+				],
+				"icon": {
+					"light": "./icons/thorne-light.svg",
+					"dark": "./icons/thorne-dark.svg"
+				},
+				"configuration": "./language-configuration.json"
+			}
+		],
+		"grammars": [
+			{
+				"language": "thorne",
+				"scopeName": "source.thorne",
+				"path": "./syntaxes/thorne.tmLanguage.json"
+			}
+		],
+		"configuration": {
+			"title": "Thorne",
+			"properties": {
+				"thorne.serverPath": {
+					"type": "string",
+					"default": "",
+					"description": "Path to the thc compiler executable"
+				}
+			}
+		}
+	},
+	"main": "extension.js",
+	"scripts": {
+		"test": "echo \"Error: no test specified\" && exit 1"
+	},
+	"keywords": [],
+	"author": "",
+	"license": "ISC",
+	"type": "commonjs",
+	"dependencies": {
+		"vscode-languageclient": "^12.0.0"
+	},
+	"__metadata": {
+		"installedTimestamp": 1797756657737,
+		"targetPlatform": "undefined",
+		"size": 3157535
+	}
+}

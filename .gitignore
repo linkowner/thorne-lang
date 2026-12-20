@@ -19,3 +19,4 @@ out/
 
 # Ignore
 !std/**
+node_modules/
